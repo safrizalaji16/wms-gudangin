@@ -38,7 +38,7 @@ func (p productService) Index(ctx context.Context) ([]dto.ProductData, error) {
 	return productData, nil
 }
 
-func (p productService) Create(ctx context.Context, req dto.CreateProductRequest) error {
+func (p productService) Create(ctx context.Context, req dto.CreateProductRequest) (dto.ProductData, error) {
 	product := domain.Product{
 		ProductPK:   uuid.NewString(),
 		ProductName: req.ProductName,
@@ -46,7 +46,17 @@ func (p productService) Create(ctx context.Context, req dto.CreateProductRequest
 		UpdatedAt:   sql.NullTime{Valid: true, Time: time.Now()},
 	}
 
-	return p.productRepository.Create(ctx, &product)
+	created, err := p.productRepository.Create(ctx, &product)
+	if err != nil {
+		return dto.ProductData{}, err
+	}
+
+	return dto.ProductData{
+		ProductPK:   created.ProductPK,
+		ProductName: created.ProductName,
+		CreatedAt:   created.CreatedAt,
+		UpdatedAt:   created.UpdatedAt,
+	}, nil
 }
 
 func (p productService) Update(ctx context.Context, req dto.UpdateProductRequest) error {

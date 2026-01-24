@@ -1,8 +1,18 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { getSuppliers, getProducts, getWarehouses } from "../services/masterApi";
+import {
+    getSuppliers,
+    getProducts,
+    getWarehouses,
+    createSupplier,
+    createProduct,
+    createWarehouse
+} from "../services/masterApi";
+
 import { createInbound } from "../services/inboundApi";
+
+import SmartSelect from "../components/SmartSelect";
 
 export default function InboundCreate() {
     const nav = useNavigate();
@@ -11,7 +21,6 @@ export default function InboundCreate() {
     const [products, setProducts] = useState([]);
     const [warehouses, setWarehouses] = useState([]);
 
-    // HEADER
     const [form, setForm] = useState({
         trxInNo: "",
         trxInSupplId: "",
@@ -20,7 +29,6 @@ export default function InboundCreate() {
         trxInNotes: ""
     });
 
-    // DETAIL
     const [detail, setDetail] = useState({
         trxInDProductId: "",
         trxInDQtyDus: "",
@@ -77,33 +85,37 @@ export default function InboundCreate() {
                     onChange={handleHeaderChange}
                 />
 
-                <select
-                    name="trxInSupplId"
-                    className="border p-2 w-full rounded"
-                    onChange={handleHeaderChange}
-                >
-                    <option value="">Pilih Supplier</option>
+                <SmartSelect
+                    label="Supplier"
+                    items={suppliers}
+                    labelKey="supplierName"
+                    valueKey="supplierPK"
+                    value={form.trxInSupplId}
+                    onChange={(v) =>
+                        setForm({ ...form, trxInSupplId: v })
+                    }
+                    onCreate={async (name) => {
+                        const created = await createSupplier(name);
+                        setSuppliers((prev) => [...prev, created]);
+                        return created;
+                    }}
+                />
 
-                    {suppliers.map(s => (
-                        <option key={s.supplierPK} value={s.supplierPK}>
-                            {s.supplierName}
-                        </option>
-                    ))}
-                </select>
-
-                <select
-                    name="whsId"
-                    className="border p-2 w-full rounded"
-                    onChange={handleHeaderChange}
-                >
-                    <option value="">Pilih Warehouse</option>
-
-                    {warehouses.map(w => (
-                        <option key={w.warehousePK} value={w.warehousePK}>
-                            {w.warehouseName}
-                        </option>
-                    ))}
-                </select>
+                <SmartSelect
+                    label="Warehouse"
+                    items={warehouses}
+                    labelKey="warehouseName"
+                    valueKey="warehousePK"
+                    value={form.whsId}
+                    onChange={(v) =>
+                        setForm({ ...form, whsId: v })
+                    }
+                    onCreate={async (name) => {
+                        const created = await createWarehouse(name);
+                        setWarehouses((prev) => [...prev, created]);
+                        return created;
+                    }}
+                />
 
                 <input
                     type="date"
@@ -123,20 +135,21 @@ export default function InboundCreate() {
 
                 <h2 className="text-lg font-semibold">Detail Barang</h2>
 
-                <select
-                    name="trxInDProductId"
-                    className="border p-2 w-full rounded"
-                    onChange={handleDetailChange}
-                >
-                    <option value="">Pilih Produk</option>
-
-                    {products.map(p => (
-                        <option key={p.productPK} value={p.productPK}>
-                            {p.productName}
-                        </option>
-                    ))}
-                </select>
-
+                <SmartSelect
+                    label="Produk"
+                    items={products}
+                    labelKey="productName"
+                    valueKey="productPK"
+                    value={detail.trxInDProductId}
+                    onChange={(v) =>
+                        setDetail({ ...detail, trxInDProductId: v })
+                    }
+                    onCreate={async (name) => {
+                        const created = await createProduct(name);
+                        setProducts((prev) => [...prev, created]);
+                        return created;
+                    }}
+                />
 
                 <input
                     type="number"

@@ -16,14 +16,14 @@ type Product struct {
 type ProductRepository interface {
 	GetAll(ctx context.Context) ([]Product, error)
 	GetByID(ctx context.Context, id string) (Product, error)
-	Create(ctx context.Context, product *Product) error
+	Create(ctx context.Context, product *Product) (Product, error)
 	Update(ctx context.Context, product *Product) error
 	Delete(ctx context.Context, id string) error
 }
 
 type ProductService interface {
 	Index(ctx context.Context) ([]dto.ProductData, error)
-	Create(ctx context.Context, req dto.CreateProductRequest) error
+	Create(ctx context.Context, req dto.CreateProductRequest) (dto.ProductData, error)
 	Update(ctx context.Context, req dto.UpdateProductRequest) error
 	Delete(ctx context.Context, id string) error
 	Show(ctx context.Context, id string) (dto.ProductData, error)

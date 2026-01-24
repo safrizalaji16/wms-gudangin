@@ -11,16 +11,14 @@ export default function OutboundCreate() {
     const [products, setProducts] = useState([]);
     const [warehouses, setWarehouses] = useState([]);
 
-    // HEADER
     const [form, setForm] = useState({
         trxOutNo: "",
-        trxOutSupplId: "",     // CUSTOMER ID
+        trxOutSupplId: "",
         whsId: "",
         trxOutDate: "",
         trxOutNotes: ""
     });
 
-    // DETAIL
     const [detail, setDetail] = useState({
         trxOutDProductId: "",
         trxOutDQtyDus: "",
@@ -78,9 +76,8 @@ export default function OutboundCreate() {
                     onChange={handleHeaderChange}
                 />
 
-                {/* CUSTOMER */}
                 <select
-                    name="trxOutSupplId"   // API meminta ini sebagai customer ID
+                    name="trxOutSupplId"
                     className="border p-2 w-full rounded"
                     onChange={handleHeaderChange}
                 >
@@ -93,7 +90,6 @@ export default function OutboundCreate() {
                     ))}
                 </select>
 
-                {/* WAREHOUSE */}
                 <select
                     name="whsId"
                     className="border p-2 w-full rounded"
@@ -108,7 +104,6 @@ export default function OutboundCreate() {
                     ))}
                 </select>
 
-                {/* DATE */}
                 <input
                     type="date"
                     name="trxOutDate"
@@ -116,7 +111,6 @@ export default function OutboundCreate() {
                     onChange={handleHeaderChange}
                 />
 
-                {/* NOTES */}
                 <textarea
                     name="trxOutNotes"
                     placeholder="Catatan"
@@ -128,7 +122,6 @@ export default function OutboundCreate() {
 
                 <h2 className="text-lg font-semibold">Detail Barang</h2>
 
-                {/* PRODUCT */}
                 <select
                     name="trxOutDProductId"
                     className="border p-2 w-full rounded"
@@ -143,7 +136,6 @@ export default function OutboundCreate() {
                     ))}
                 </select>
 
-                {/* QTY */}
                 <input
                     type="number"
                     name="trxOutDQtyDus"

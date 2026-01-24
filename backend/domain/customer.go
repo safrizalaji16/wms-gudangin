@@ -16,14 +16,14 @@ type Customer struct {
 type CustomerRepository interface {
 	GetAll(ctx context.Context) ([]Customer, error)
 	GetByID(ctx context.Context, id string) (Customer, error)
-	Create(ctx context.Context, customer *Customer) error
+	Create(ctx context.Context, customer *Customer) (Customer, error)
 	Update(ctx context.Context, customer *Customer) error
 	Delete(ctx context.Context, id string) error
 }
 
 type CustomerService interface {
 	Index(ctx context.Context) ([]dto.CustomerData, error)
-	Create(ctx context.Context, req dto.CreateCustomerRequest) error
+	Create(ctx context.Context, req dto.CreateCustomerRequest) (dto.CustomerData, error)
 	Update(ctx context.Context, req dto.UpdateCustomerRequest) error
 	Delete(ctx context.Context, id string) error
 	Show(ctx context.Context, id string) (dto.CustomerData, error)

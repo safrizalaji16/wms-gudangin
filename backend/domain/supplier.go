@@ -16,14 +16,14 @@ type Supplier struct {
 type SupplierRepository interface {
 	GetAll(ctx context.Context) ([]Supplier, error)
 	GetByID(ctx context.Context, id string) (Supplier, error)
-	Create(ctx context.Context, supplier *Supplier) error
+	Create(ctx context.Context, supplier *Supplier) (Supplier, error)
 	Update(ctx context.Context, supplier *Supplier) error
 	Delete(ctx context.Context, id string) error
 }
 
 type SupplierService interface {
 	Index(ctx context.Context) ([]dto.SupplierData, error)
-	Create(ctx context.Context, req dto.CreateSupplierRequest) error
+	Create(ctx context.Context, req dto.CreateSupplierRequest) (dto.SupplierData, error)
 	Update(ctx context.Context, req dto.UpdateSupplierRequest) error
 	Delete(ctx context.Context, id string) error
 	Show(ctx context.Context, id string) (dto.SupplierData, error)

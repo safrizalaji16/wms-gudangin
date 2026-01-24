@@ -38,7 +38,7 @@ func (c customerService) Index(ctx context.Context) ([]dto.CustomerData, error) 
 	return customerData, nil
 }
 
-func (c customerService) Create(ctx context.Context, req dto.CreateCustomerRequest) error {
+func (c customerService) Create(ctx context.Context, req dto.CreateCustomerRequest) (dto.CustomerData, error) {
 	customer := domain.Customer{
 		CustomerPK:   uuid.NewString(),
 		CustomerName: req.CustomerName,
@@ -46,7 +46,17 @@ func (c customerService) Create(ctx context.Context, req dto.CreateCustomerReque
 		UpdatedAt:    sql.NullTime{Valid: true, Time: time.Now()},
 	}
 
-	return c.customerRepository.Create(ctx, &customer)
+	created, err := c.customerRepository.Create(ctx, &customer)
+	if err != nil {
+		return dto.CustomerData{}, err
+	}
+
+	return dto.CustomerData{
+		CustomerPK:   created.CustomerPK,
+		CustomerName: created.CustomerName,
+		CreatedAt:    created.CreatedAt,
+		UpdatedAt:    created.UpdatedAt,
+	}, nil
 }
 
 func (c customerService) Update(ctx context.Context, req dto.UpdateCustomerRequest) error {

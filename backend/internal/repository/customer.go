@@ -30,10 +30,24 @@ func (c customerRepository) GetByID(ctx context.Context, id string) (result doma
 	return
 }
 
-func (c customerRepository) Create(ctx context.Context, customer *domain.Customer) error {
-	executor := c.db.Insert("customers").Rows(customer).Executor()
-	_, err := executor.ExecContext(ctx)
-	return err
+func (c customerRepository) Create(ctx context.Context, customer *domain.Customer) (domain.Customer, error) {
+	var result domain.Customer
+
+	ds := c.db.Insert("customers").
+		Rows(customer).
+		Returning(
+			goqu.C("customer_pk"),
+			goqu.C("customer_name"),
+			goqu.C("created_at"),
+			goqu.C("updated_at"),
+		)
+
+	_, err := ds.Executor().ScanStructContext(ctx, &result)
+	if err != nil {
+		return domain.Customer{}, err
+	}
+
+	return result, nil
 }
 
 func (c customerRepository) Update(ctx context.Context, customer *domain.Customer) error {

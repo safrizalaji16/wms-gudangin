@@ -38,7 +38,7 @@ func (s supplierService) Index(ctx context.Context) ([]dto.SupplierData, error) 
 	return supplierData, nil
 }
 
-func (s supplierService) Create(ctx context.Context, req dto.CreateSupplierRequest) error {
+func (s supplierService) Create(ctx context.Context, req dto.CreateSupplierRequest) (dto.SupplierData, error) {
 	supplier := domain.Supplier{
 		SupplierPK:   uuid.NewString(),
 		SupplierName: req.SupplierName,
@@ -46,7 +46,17 @@ func (s supplierService) Create(ctx context.Context, req dto.CreateSupplierReque
 		UpdatedAt:    sql.NullTime{Valid: true, Time: time.Now()},
 	}
 
-	return s.supplierRepository.Create(ctx, &supplier)
+	created, err := s.supplierRepository.Create(ctx, &supplier)
+	if err != nil {
+		return dto.SupplierData{}, err
+	}
+
+	return dto.SupplierData{
+		SupplierPK:   created.SupplierPK,
+		SupplierName: created.SupplierName,
+		CreatedAt:    created.CreatedAt,
+		UpdatedAt:    created.UpdatedAt,
+	}, nil
 }
 
 func (s supplierService) Update(ctx context.Context, req dto.UpdateSupplierRequest) error {

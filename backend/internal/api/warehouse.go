@@ -54,7 +54,7 @@ func (w warehouseApi) Create(ctx *fiber.Ctx) error {
 			JSON(dto.CreateResponseErrorData("Validation failed", fails))
 	}
 
-	err := w.warehouseService.Create(c, req)
+	created, err := w.warehouseService.Create(c, req)
 
 	if err != nil {
 		return ctx.Status(http.StatusInternalServerError).
@@ -62,7 +62,7 @@ func (w warehouseApi) Create(ctx *fiber.Ctx) error {
 	}
 
 	return ctx.Status(http.StatusCreated).
-		JSON(dto.CreateResponseSuccess(""))
+		JSON(dto.CreateResponseSuccess(created))
 }
 
 func (w warehouseApi) Update(ctx *fiber.Ctx) error {

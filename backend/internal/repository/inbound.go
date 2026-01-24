@@ -18,10 +18,6 @@ func NewInbound(con *sql.DB) domain.InboundRepository {
 	}
 }
 
-// ======================================
-// HEADER
-// ======================================
-
 func (r inboundRepository) GetAllHeader(ctx context.Context) (result []domain.InboundHeader, err error) {
 	dataset := r.db.From("inbound_headers")
 	err = dataset.ScanStructsContext(ctx, &result)
@@ -45,10 +41,6 @@ func (r inboundRepository) DeleteHeader(ctx context.Context, id string) error {
 	_, err := executor.ExecContext(ctx)
 	return err
 }
-
-// ======================================
-// DETAIL
-// ======================================
 
 func (r inboundRepository) GetDetailsByHeaderID(ctx context.Context, headerID string) (result []domain.InboundDetail, err error) {
 	dataset := r.db.From("inbound_details").Where(goqu.C("trx_in_idf").Eq(headerID))

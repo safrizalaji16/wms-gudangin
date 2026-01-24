@@ -1,4 +1,3 @@
-// src/components/Table.jsx
 export default function Table({ columns, data }) {
     return (
         <table className="w-full border border-gray-300 rounded-lg text-sm">

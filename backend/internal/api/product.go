@@ -54,7 +54,7 @@ func (p productApi) Create(ctx *fiber.Ctx) error {
 			JSON(dto.CreateResponseErrorData("Validation failed", fails))
 	}
 
-	err := p.productService.Create(c, req)
+	created, err := p.productService.Create(c, req)
 
 	if err != nil {
 		return ctx.Status(http.StatusInternalServerError).
@@ -62,7 +62,7 @@ func (p productApi) Create(ctx *fiber.Ctx) error {
 	}
 
 	return ctx.Status(http.StatusCreated).
-		JSON(dto.CreateResponseSuccess(""))
+		JSON(dto.CreateResponseSuccess(created))
 }
 
 func (p productApi) Update(ctx *fiber.Ctx) error {

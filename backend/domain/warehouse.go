@@ -16,14 +16,14 @@ type Warehouse struct {
 type WarehouseRepository interface {
 	GetAll(ctx context.Context) ([]Warehouse, error)
 	GetByID(ctx context.Context, id string) (Warehouse, error)
-	Create(ctx context.Context, warehouse *Warehouse) error
+	Create(ctx context.Context, warehouse *Warehouse) (Warehouse, error)
 	Update(ctx context.Context, warehouse *Warehouse) error
 	Delete(ctx context.Context, id string) error
 }
 
 type WarehouseService interface {
 	Index(ctx context.Context) ([]dto.WarehouseData, error)
-	Create(ctx context.Context, req dto.CreateWarehouseRequest) error
+	Create(ctx context.Context, req dto.CreateWarehouseRequest) (dto.WarehouseData, error)
 	Update(ctx context.Context, req dto.UpdateWarehouseRequest) error
 	Delete(ctx context.Context, id string) error
 	Show(ctx context.Context, id string) (dto.WarehouseData, error)

@@ -30,10 +30,24 @@ func (w warehouseRepository) GetByID(ctx context.Context, id string) (result dom
 	return
 }
 
-func (w warehouseRepository) Create(ctx context.Context, warehouse *domain.Warehouse) error {
-	executor := w.db.Insert("warehouses").Rows(warehouse).Executor()
-	_, err := executor.ExecContext(ctx)
-	return err
+func (w warehouseRepository) Create(ctx context.Context, warehouse *domain.Warehouse) (domain.Warehouse, error) {
+	var result domain.Warehouse
+
+	ds := w.db.Insert("warehouses").
+		Rows(warehouse).
+		Returning(
+			goqu.C("whs_pk"),
+			goqu.C("whs_name"),
+			goqu.C("created_at"),
+			goqu.C("updated_at"),
+		)
+
+	_, err := ds.Executor().ScanStructContext(ctx, &result)
+	if err != nil {
+		return domain.Warehouse{}, err
+	}
+
+	return result, nil
 }
 
 func (w warehouseRepository) Update(ctx context.Context, warehouse *domain.Warehouse) error {

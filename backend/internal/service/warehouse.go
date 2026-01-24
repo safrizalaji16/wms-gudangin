@@ -19,8 +19,8 @@ func NewWarehouse(warehouseRepository domain.WarehouseRepository) domain.Warehou
 	return &warehouseService{warehouseRepository: warehouseRepository}
 }
 
-func (s warehouseService) Index(ctx context.Context) ([]dto.WarehouseData, error) {
-	warehouses, err := s.warehouseRepository.GetAll(ctx)
+func (w warehouseService) Index(ctx context.Context) ([]dto.WarehouseData, error) {
+	warehouses, err := w.warehouseRepository.GetAll(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func (s warehouseService) Index(ctx context.Context) ([]dto.WarehouseData, error
 	return warehouseData, nil
 }
 
-func (s warehouseService) Create(ctx context.Context, req dto.CreateWarehouseRequest) error {
+func (w warehouseService) Create(ctx context.Context, req dto.CreateWarehouseRequest) (dto.WarehouseData, error) {
 	warehouse := domain.Warehouse{
 		WarehousePK:   uuid.NewString(),
 		WarehouseName: req.WarehouseName,
@@ -46,11 +46,21 @@ func (s warehouseService) Create(ctx context.Context, req dto.CreateWarehouseReq
 		UpdatedAt:     sql.NullTime{Valid: true, Time: time.Now()},
 	}
 
-	return s.warehouseRepository.Create(ctx, &warehouse)
+	created, err := w.warehouseRepository.Create(ctx, &warehouse)
+	if err != nil {
+		return dto.WarehouseData{}, err
+	}
+
+	return dto.WarehouseData{
+		WarehousePK:   created.WarehousePK,
+		WarehouseName: created.WarehouseName,
+		CreatedAt:     created.CreatedAt,
+		UpdatedAt:     created.UpdatedAt,
+	}, nil
 }
 
-func (s warehouseService) Update(ctx context.Context, req dto.UpdateWarehouseRequest) error {
-	persisted, err := s.warehouseRepository.GetByID(ctx, req.WarehousePK)
+func (w warehouseService) Update(ctx context.Context, req dto.UpdateWarehouseRequest) error {
+	persisted, err := w.warehouseRepository.GetByID(ctx, req.WarehousePK)
 
 	if err != nil {
 		return err
@@ -63,11 +73,11 @@ func (s warehouseService) Update(ctx context.Context, req dto.UpdateWarehouseReq
 	persisted.WarehouseName = req.WarehouseName
 	persisted.UpdatedAt = sql.NullTime{Valid: true, Time: time.Now()}
 
-	return s.warehouseRepository.Update(ctx, &persisted)
+	return w.warehouseRepository.Update(ctx, &persisted)
 }
 
-func (s warehouseService) Delete(ctx context.Context, id string) error {
-	exist, err := s.warehouseRepository.GetByID(ctx, id)
+func (w warehouseService) Delete(ctx context.Context, id string) error {
+	exist, err := w.warehouseRepository.GetByID(ctx, id)
 
 	if err != nil {
 		return err
@@ -77,11 +87,11 @@ func (s warehouseService) Delete(ctx context.Context, id string) error {
 		return errors.New("Data not found")
 	}
 
-	return s.warehouseRepository.Delete(ctx, id)
+	return w.warehouseRepository.Delete(ctx, id)
 }
 
-func (s warehouseService) Show(ctx context.Context, id string) (dto.WarehouseData, error) {
-	warehouse, err := s.warehouseRepository.GetByID(ctx, id)
+func (w warehouseService) Show(ctx context.Context, id string) (dto.WarehouseData, error) {
+	warehouse, err := w.warehouseRepository.GetByID(ctx, id)
 
 	if err != nil {
 		return dto.WarehouseData{}, err
