@@ -1,0 +1,30 @@
+package domain
+
+import (
+	"backend/dto"
+	"context"
+	"database/sql"
+)
+
+type Supplier struct {
+	SupplierPK   string       `db:"supplier_pk"`
+	SupplierName string       `db:"supplier_name"`
+	CreatedAt    sql.NullTime `db:"created_at"`
+	UpdatedAt    sql.NullTime `db:"updated_at"`
+}
+
+type SupplierRepository interface {
+	GetAll(ctx context.Context) ([]Supplier, error)
+	GetByID(ctx context.Context, id string) (Supplier, error)
+	Create(ctx context.Context, supplier *Supplier) error
+	Update(ctx context.Context, supplier *Supplier) error
+	Delete(ctx context.Context, id string) error
+}
+
+type SupplierService interface {
+	Index(ctx context.Context) ([]dto.SupplierData, error)
+	Create(ctx context.Context, req dto.CreateSupplierRequest) error
+	Update(ctx context.Context, req dto.UpdateSupplierRequest) error
+	Delete(ctx context.Context, id string) error
+	Show(ctx context.Context, id string) (dto.SupplierData, error)
+}

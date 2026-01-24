@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SAMB Test</title>
+
+  <!-- Tailwind CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Font Awesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Poppins', 'sans-serif'],
+          },
+          colors: {
+            primary: '#6A00F4',
+            secondary: '#B5179E',
+            accent: '#FF8500',
+            soft: '#F5F5FB'
+          },
+          boxShadow: {
+            card: '0 12px 30px rgba(0,0,0,0.12)',
+            neu: '8px 8px 20px #d0d0e6, -8px -8px 20px #ffffff'
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    .bg-gradient {
+      background: linear-gradient(135deg, #6A00F4 0%, #B5179E 100%);
+    }
+
+    .animate-fade-in {
+      animation: fadeIn 0.5s ease-in-out;
+    }
+
+    @keyframes fadeIn {
+      from {
+        opacity: 0;
+        transform: translateY(-10px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .card-hover {
+      transition: all 0.3s ease;
+      background: #ffffff;
+      box-shadow: 8px 8px 20px #d0d0e6, -8px -8px 20px #ffffff;
+      border-radius: 16px;
+    }
+
+    .card-hover:hover {
+      transform: translateY(-6px);
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.18);
+    }
+  </style>
+
+  <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+
+</head>
+
+<body class="bg-soft text-gray-900">
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
+</html>

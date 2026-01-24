@@ -1,0 +1,30 @@
+package domain
+
+import (
+	"backend/dto"
+	"context"
+	"database/sql"
+)
+
+type Warehouse struct {
+	WarehousePK   string       `db:"whs_pk"`
+	WarehouseName string       `db:"whs_name"`
+	CreatedAt     sql.NullTime `db:"created_at"`
+	UpdatedAt     sql.NullTime `db:"updated_at"`
+}
+
+type WarehouseRepository interface {
+	GetAll(ctx context.Context) ([]Warehouse, error)
+	GetByID(ctx context.Context, id string) (Warehouse, error)
+	Create(ctx context.Context, warehouse *Warehouse) error
+	Update(ctx context.Context, warehouse *Warehouse) error
+	Delete(ctx context.Context, id string) error
+}
+
+type WarehouseService interface {
+	Index(ctx context.Context) ([]dto.WarehouseData, error)
+	Create(ctx context.Context, req dto.CreateWarehouseRequest) error
+	Update(ctx context.Context, req dto.UpdateWarehouseRequest) error
+	Delete(ctx context.Context, id string) error
+	Show(ctx context.Context, id string) (dto.WarehouseData, error)
+}
