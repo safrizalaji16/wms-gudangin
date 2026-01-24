@@ -1,6 +1,17 @@
 import { api } from "./api";
 
-export const getSuppliers = () => api.get("/suppliers");
-export const getProducts  = () => api.get("/products");
-export const getWarehouses = () => api.get("/warehouses");
-export const getCustomers = () => api.get("/customers");
+export function getProducts() {
+    return api.get("/products").then(res => res.data.data);
+}
+
+export function getSuppliers() {
+    return api.get("/suppliers").then(res => res.data.data);
+}
+
+export function getWarehouses() {
+    return api.get("/warehouses").then(res => res.data.data);
+}
+
+export function getCustomers() {
+    return api.get("/customers").then(res => res.data.data);
+}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { getInbound } from "../services/inboundApi";
 import Table from "../components/Table";
 
@@ -7,13 +8,11 @@ export default function InboundList() {
 
     useEffect(() => {
         getInbound().then(data => {
-
             const mapped = data.map(item => {
-                // hitung total dari semua detail
                 let totalDus = 0;
                 let totalPcs = 0;
 
-                item.details.forEach(d => {
+                item.details?.forEach(d => {
                     totalDus += d.trxInDQtyDus || 0;
                     totalPcs += d.trxInDQtyPcs || 0;
                 });
@@ -34,10 +33,29 @@ export default function InboundList() {
 
     return (
         <div>
-            <h1 className="text-2xl font-semibold mb-4">Inbound List</h1>
 
+            {/* HEADER + BUTTON */}
+            <div className="flex justify-between items-center mb-4">
+                <h1 className="text-2xl font-semibold">Inbound List</h1>
+
+                <Link
+                    to="/inbound/create"
+                    className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
+                >
+                    + Create Inbound
+                </Link>
+            </div>
+
+            {/* TABLE */}
             <Table
-                columns={["Inbound No", "Supplier", "Warehouse", "Qty Dus", "Qty Pcs", "Date"]}
+                columns={[
+                    "Inbound No",
+                    "Supplier",
+                    "Warehouse",
+                    "Qty Dus",
+                    "Qty Pcs",
+                    "Date",
+                ]}
                 data={rows}
             />
         </div>

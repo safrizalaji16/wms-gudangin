@@ -1,36 +1,66 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+
 import { getSuppliers, getProducts, getWarehouses } from "../services/masterApi";
 import { createInbound } from "../services/inboundApi";
 
 export default function InboundCreate() {
     const nav = useNavigate();
+
     const [suppliers, setSuppliers] = useState([]);
     const [products, setProducts] = useState([]);
     const [warehouses, setWarehouses] = useState([]);
 
+    // HEADER
     const [form, setForm] = useState({
-        supplierId: "",
-        productId: "",
-        warehouseId: "",
-        date: "",
-        qtyDus: "",
-        qtyPcs: "",
-        notes: ""
+        trxInNo: "",
+        trxInSupplId: "",
+        whsId: "",
+        trxInDate: "",
+        trxInNotes: ""
+    });
+
+    // DETAIL
+    const [detail, setDetail] = useState({
+        trxInDProductId: "",
+        trxInDQtyDus: "",
+        trxInDQtyPcs: ""
     });
 
     useEffect(() => {
-        getSuppliers().then(res => setSuppliers(res.data));
-        getProducts().then(res => setProducts(res.data));
-        getWarehouses().then(res => setWarehouses(res.data));
+        getSuppliers().then(setSuppliers);
+        getProducts().then(setProducts);
+        getWarehouses().then(setWarehouses);
     }, []);
 
-    function handleChange(e) {
+    function handleHeaderChange(e) {
         setForm({ ...form, [e.target.name]: e.target.value });
     }
 
-    function handleSubmit() {
-        createInbound(form).then(() => nav("/"));
+    function handleDetailChange(e) {
+        setDetail({ ...detail, [e.target.name]: e.target.value });
+    }
+
+    async function handleSubmit() {
+        const payload = {
+            ...form,
+            details: [
+                {
+                    trxInDProductId: detail.trxInDProductId,
+                    trxInDQtyDus: Number(detail.trxInDQtyDus),
+                    trxInDQtyPcs: Number(detail.trxInDQtyPcs)
+                }
+            ]
+        };
+
+        try {
+            await createInbound(payload);
+            alert("Inbound berhasil dibuat!");
+            nav("/inbound");
+        } catch (err) {
+            console.error(err);
+            alert("Gagal menyimpan inbound");
+        }
     }
 
     return (
@@ -39,36 +69,95 @@ export default function InboundCreate() {
 
             <div className="space-y-3">
 
-                <select name="supplierId" onChange={handleChange} className="border p-2 w-full rounded">
+                <input
+                    type="text"
+                    name="trxInNo"
+                    placeholder="Nomor Inbound"
+                    className="border p-2 w-full rounded"
+                    onChange={handleHeaderChange}
+                />
+
+                <select
+                    name="trxInSupplId"
+                    className="border p-2 w-full rounded"
+                    onChange={handleHeaderChange}
+                >
                     <option value="">Pilih Supplier</option>
+
                     {suppliers.map(s => (
-                        <option key={s.id} value={s.id}>{s.name}</option>
+                        <option key={s.supplierPK} value={s.supplierPK}>
+                            {s.supplierName}
+                        </option>
                     ))}
                 </select>
 
-                <select name="productId" onChange={handleChange} className="border p-2 w-full rounded">
-                    <option value="">Pilih Product</option>
-                    {products.map(p => (
-                        <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                </select>
-
-                <select name="warehouseId" onChange={handleChange} className="border p-2 w-full rounded">
+                <select
+                    name="whsId"
+                    className="border p-2 w-full rounded"
+                    onChange={handleHeaderChange}
+                >
                     <option value="">Pilih Warehouse</option>
+
                     {warehouses.map(w => (
-                        <option key={w.id} value={w.id}>{w.name}</option>
+                        <option key={w.warehousePK} value={w.warehousePK}>
+                            {w.warehouseName}
+                        </option>
                     ))}
                 </select>
 
-                <input type="date" name="date" onChange={handleChange} className="border p-2 w-full rounded" />
+                <input
+                    type="date"
+                    name="trxInDate"
+                    className="border p-2 w-full rounded"
+                    onChange={handleHeaderChange}
+                />
 
-                <input type="number" name="qtyDus" placeholder="Qty Dus" onChange={handleChange} className="border p-2 w-full rounded" />
+                <textarea
+                    name="trxInNotes"
+                    placeholder="Catatan"
+                    className="border p-2 w-full rounded"
+                    onChange={handleHeaderChange}
+                />
 
-                <input type="number" name="qtyPcs" placeholder="Qty Pcs" onChange={handleChange} className="border p-2 w-full rounded" />
+                <hr className="my-4" />
 
-                <textarea name="notes" placeholder="Catatan" onChange={handleChange} className="border p-2 w-full rounded"></textarea>
+                <h2 className="text-lg font-semibold">Detail Barang</h2>
 
-                <button className="w-full bg-blue-600 text-white py-2 rounded" onClick={handleSubmit}>
+                <select
+                    name="trxInDProductId"
+                    className="border p-2 w-full rounded"
+                    onChange={handleDetailChange}
+                >
+                    <option value="">Pilih Produk</option>
+
+                    {products.map(p => (
+                        <option key={p.productPK} value={p.productPK}>
+                            {p.productName}
+                        </option>
+                    ))}
+                </select>
+
+
+                <input
+                    type="number"
+                    name="trxInDQtyDus"
+                    placeholder="Qty Dus"
+                    className="border p-2 w-full rounded"
+                    onChange={handleDetailChange}
+                />
+
+                <input
+                    type="number"
+                    name="trxInDQtyPcs"
+                    placeholder="Qty Pcs"
+                    className="border p-2 w-full rounded"
+                    onChange={handleDetailChange}
+                />
+
+                <button
+                    className="w-full bg-blue-600 text-white py-2 rounded"
+                    onClick={handleSubmit}
+                >
                     Simpan
                 </button>
             </div>

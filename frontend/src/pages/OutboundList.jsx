@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { getOutbound } from "../services/outboundApi";
 import Table from "../components/Table";
 
@@ -9,7 +10,6 @@ export default function OutboundList() {
         getOutbound().then(data => {
 
             const mapped = data.map(item => {
-                // hitung total qty dari semua detail
                 let totalDus = 0;
                 let totalPcs = 0;
 
@@ -19,12 +19,12 @@ export default function OutboundList() {
                 });
 
                 return {
-                    trxNo: item.trxOutNo,               // nomor outbound
-                    customerId: item.trxOutSupplId,     // customer id
-                    warehouseId: item.whsId,            // warehouse
+                    trxNo: item.trxOutNo,
+                    customerId: item.trxOutSupplId,
+                    warehouseId: item.whsId,
                     qtyDus: totalDus,
                     qtyPcs: totalPcs,
-                    date: item.trxOutDate?.Time || "-", // tanggal
+                    date: item.trxOutDate?.Time || "-",
                 };
             });
 
@@ -34,7 +34,18 @@ export default function OutboundList() {
 
     return (
         <div>
-            <h1 className="text-2xl font-semibold mb-4">Outbound List</h1>
+
+            {/* HEADER + BUTTON */}
+            <div className="flex justify-between items-center mb-4">
+                <h1 className="text-2xl font-semibold">Outbound List</h1>
+
+                <Link
+                    to="/outbound/create"
+                    className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700"
+                >
+                    + Create Outbound
+                </Link>
+            </div>
 
             <Table
                 columns={[
