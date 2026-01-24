@@ -23,24 +23,28 @@ func NewStock(con *sql.DB) domain.StockRepository {
 func (r stockRepository) GetGlobalStock(ctx context.Context) ([]dto.StockData, error) {
 	var result []dto.StockData
 
+	// inbound
 	inbound := goqu.From("inbound_details").
 		Select(
 			goqu.C("trx_in_d_product_id").As("product_id"),
 			goqu.C("trx_in_d_qty_dus").As("qty_dus"),
 			goqu.C("trx_in_d_qty_pcs").As("qty_pcs"),
-			goqu.V("NULL").As("warehouse_id"),
+			goqu.L("NULL").As("warehouse_id"),
 		)
 
+	// outbound (NEGATIVE)
 	outbound := goqu.From("outbound_details").
 		Select(
 			goqu.C("trx_out_d_product_id").As("product_id"),
 			goqu.L("(? * -1)", goqu.C("trx_out_d_qty_dus")).As("qty_dus"),
 			goqu.L("(? * -1)", goqu.C("trx_out_d_qty_pcs")).As("qty_pcs"),
-			goqu.V("NULL").As("warehouse_id"),
+			goqu.L("NULL").As("warehouse_id"),
 		)
 
+	// UNION inbound + outbound
 	unionDS := inbound.UnionAll(outbound)
 
+	// calc stock per product
 	ds := r.db.From(unionDS.As("x")).
 		Select(
 			goqu.C("product_id"),
@@ -49,13 +53,16 @@ func (r stockRepository) GetGlobalStock(ctx context.Context) ([]dto.StockData, e
 		).
 		GroupBy(goqu.C("product_id"))
 
+	// join product
 	final := r.db.From(ds.As("s")).
-		Join(goqu.T("products"),
-			goqu.On(goqu.C("product_pk").Eq(goqu.I("s.product_id")))).
+		Join(
+			goqu.T("products").As("p"),
+			goqu.On(goqu.I("p.product_pk").Eq(goqu.I("s.product_id"))),
+		).
 		Select(
 			goqu.I("s.product_id"),
 			goqu.L("''").As("warehouse_id"),
-			goqu.C("products.product_name"),
+			goqu.I("p.product_name").As("product_name"),
 			goqu.I("s.qty_dus"),
 			goqu.I("s.qty_pcs"),
 			goqu.L("CURRENT_TIMESTAMP").As("updated_at"),
@@ -69,46 +76,56 @@ func (r stockRepository) GetGlobalStock(ctx context.Context) ([]dto.StockData, e
 func (r stockRepository) GetStockByWarehouse(ctx context.Context, warehouseID string) ([]dto.StockData, error) {
 	var result []dto.StockData
 
+	// inbound
 	inbound := r.db.From("inbound_details").
-		Join(goqu.T("inbound_headers"),
-			goqu.On(goqu.C("trx_in_pk").Eq(goqu.C("trx_in_idf")))).
-		Where(goqu.C("inbound_headers.whs_id").Eq(warehouseID)).
+		Join(
+			goqu.T("inbound_headers"),
+			goqu.On(goqu.I("inbound_headers.trx_in_pk").Eq(goqu.I("trx_in_idf"))),
+		).
+		Where(goqu.I("inbound_headers.whs_id").Eq(warehouseID)).
 		Select(
-			goqu.C("trx_in_d_product_id").As("product_id"),
-			goqu.C("inbound_headers.whs_id").As("warehouse_id"),
-			goqu.C("trx_in_d_qty_dus").As("qty_dus"),
-			goqu.C("trx_in_d_qty_pcs").As("qty_pcs"),
+			goqu.I("trx_in_d_product_id").As("product_id"),
+			goqu.I("inbound_headers.whs_id").As("warehouse_id"),
+			goqu.I("trx_in_d_qty_dus").As("qty_dus"),
+			goqu.I("trx_in_d_qty_pcs").As("qty_pcs"),
 		)
 
+	// outbound negatif
 	outbound := r.db.From("outbound_details").
-		Join(goqu.T("outbound_headers"),
-			goqu.On(goqu.C("trx_out_pk").Eq(goqu.C("trx_out_idf")))).
-		Where(goqu.C("outbound_headers.whs_id").Eq(warehouseID)).
+		Join(
+			goqu.T("outbound_headers"),
+			goqu.On(goqu.I("outbound_headers.trx_out_pk").Eq(goqu.I("trx_out_idf"))),
+		).
+		Where(goqu.I("outbound_headers.whs_id").Eq(warehouseID)).
 		Select(
-			goqu.C("trx_out_d_product_id").As("product_id"),
-			goqu.C("outbound_headers.whs_id").As("warehouse_id"),
-			goqu.L("(? * -1)", goqu.C("trx_out_d_qty_dus")).As("qty_dus"),
-			goqu.L("(? * -1)", goqu.C("trx_out_d_qty_pcs")).As("qty_pcs"),
+			goqu.I("trx_out_d_product_id").As("product_id"),
+			goqu.I("outbound_headers.whs_id").As("warehouse_id"),
+			goqu.L("(? * -1)", goqu.I("trx_out_d_qty_dus")).As("qty_dus"),
+			goqu.L("(? * -1)", goqu.I("trx_out_d_qty_pcs")).As("qty_pcs"),
 		)
 
 	unionDS := inbound.UnionAll(outbound)
 
+	// aggregate
 	ds := r.db.From(unionDS.As("x")).
 		Select(
-			goqu.C("warehouse_id"),
-			goqu.C("product_id"),
+			goqu.I("warehouse_id"),
+			goqu.I("product_id"),
 			goqu.L("SUM(qty_dus)").As("qty_dus"),
 			goqu.L("SUM(qty_pcs)").As("qty_pcs"),
 		).
-		GroupBy(goqu.C("warehouse_id"), goqu.C("product_id"))
+		GroupBy(goqu.I("warehouse_id"), goqu.I("product_id"))
 
+	// join product
 	final := r.db.From(ds.As("s")).
-		Join(goqu.T("products"),
-			goqu.On(goqu.C("product_pk").Eq(goqu.I("s.product_id")))).
+		Join(
+			goqu.T("products").As("p"),
+			goqu.On(goqu.I("p.product_pk").Eq(goqu.I("s.product_id"))),
+		).
 		Select(
 			goqu.I("s.warehouse_id"),
 			goqu.I("s.product_id"),
-			goqu.C("products.product_name"),
+			goqu.I("p.product_name").As("product_name"),
 			goqu.I("s.qty_dus"),
 			goqu.I("s.qty_pcs"),
 			goqu.L("CURRENT_TIMESTAMP").As("updated_at"),
@@ -122,46 +139,54 @@ func (r stockRepository) GetStockByWarehouse(ctx context.Context, warehouseID st
 func (r stockRepository) GetStockByProduct(ctx context.Context, productID string) ([]dto.StockData, error) {
 	var result []dto.StockData
 
+	// inbound
 	inbound := r.db.From("inbound_details").
-		Join(goqu.T("inbound_headers"),
-			goqu.On(goqu.C("trx_in_pk").Eq(goqu.C("trx_in_idf")))).
-		Where(goqu.C("trx_in_d_product_id").Eq(productID)).
+		Join(
+			goqu.T("inbound_headers"),
+			goqu.On(goqu.I("inbound_headers.trx_in_pk").Eq(goqu.I("trx_in_idf"))),
+		).
+		Where(goqu.I("trx_in_d_product_id").Eq(productID)).
 		Select(
-			goqu.C("inbound_headers.whs_id").As("warehouse_id"),
-			goqu.C("trx_in_d_product_id").As("product_id"),
-			goqu.C("trx_in_d_qty_dus").As("qty_dus"),
-			goqu.C("trx_in_d_qty_pcs").As("qty_pcs"),
+			goqu.I("inbound_headers.whs_id").As("warehouse_id"),
+			goqu.I("trx_in_d_product_id").As("product_id"),
+			goqu.I("trx_in_d_qty_dus").As("qty_dus"),
+			goqu.I("trx_in_d_qty_pcs").As("qty_pcs"),
 		)
 
+	// outbound
 	outbound := r.db.From("outbound_details").
-		Join(goqu.T("outbound_headers"),
-			goqu.On(goqu.C("trx_out_pk").Eq(goqu.C("trx_out_idf")))).
-		Where(goqu.C("trx_out_d_product_id").Eq(productID)).
+		Join(
+			goqu.T("outbound_headers"),
+			goqu.On(goqu.I("outbound_headers.trx_out_pk").Eq(goqu.I("trx_out_idf"))),
+		).
+		Where(goqu.I("trx_out_d_product_id").Eq(productID)).
 		Select(
-			goqu.C("outbound_headers.whs_id").As("warehouse_id"),
-			goqu.C("trx_out_d_product_id").As("product_id"),
-			goqu.L("(? * -1)", goqu.C("trx_out_d_qty_dus")).As("qty_dus"),
-			goqu.L("(? * -1)", goqu.C("trx_out_d_qty_pcs")).As("qty_pcs"),
+			goqu.I("outbound_headers.whs_id").As("warehouse_id"),
+			goqu.I("trx_out_d_product_id").As("product_id"),
+			goqu.L("(? * -1)", goqu.I("trx_out_d_qty_dus")).As("qty_dus"),
+			goqu.L("(? * -1)", goqu.I("trx_out_d_qty_pcs")).As("qty_pcs"),
 		)
 
 	unionDS := inbound.UnionAll(outbound)
 
 	ds := r.db.From(unionDS.As("x")).
 		Select(
-			goqu.C("warehouse_id"),
-			goqu.C("product_id"),
+			goqu.I("warehouse_id"),
+			goqu.I("product_id"),
 			goqu.L("SUM(qty_dus)").As("qty_dus"),
 			goqu.L("SUM(qty_pcs)").As("qty_pcs"),
 		).
-		GroupBy(goqu.C("warehouse_id"), goqu.C("product_id"))
+		GroupBy(goqu.I("warehouse_id"), goqu.I("product_id"))
 
 	final := r.db.From(ds.As("s")).
-		Join(goqu.T("products"),
-			goqu.On(goqu.C("product_pk").Eq(goqu.I("s.product_id")))).
+		Join(
+			goqu.T("products").As("p"),
+			goqu.On(goqu.I("p.product_pk").Eq(goqu.I("s.product_id"))),
+		).
 		Select(
 			goqu.I("s.warehouse_id"),
 			goqu.I("s.product_id"),
-			goqu.C("products.product_name"),
+			goqu.I("p.product_name").As("product_name"),
 			goqu.I("s.qty_dus"),
 			goqu.I("s.qty_pcs"),
 			goqu.L("CURRENT_TIMESTAMP").As("updated_at"),
@@ -176,46 +201,51 @@ func (r stockRepository) GetMutation(ctx context.Context, f dto.StockMutationFil
 	var result []dto.StockMutationData
 
 	inbound := r.db.From("inbound_details").
-		Join(goqu.T("inbound_headers"),
-			goqu.On(goqu.C("trx_in_pk").Eq(goqu.C("trx_in_idf")))).
+		Join(
+			goqu.T("inbound_headers"),
+			goqu.On(goqu.I("inbound_headers.trx_in_pk").Eq(goqu.I("trx_in_idf"))),
+		).
 		Select(
 			goqu.V("'inbound'").As("trx_type"),
-			goqu.C("inbound_headers.trx_in_no").As("trx_no"),
-			goqu.C("inbound_headers.whs_id").As("warehouse_id"),
-			goqu.C("trx_in_d_product_id").As("product_id"),
-			goqu.C("trx_in_d_qty_dus").As("qty_dus"),
-			goqu.C("trx_in_d_qty_pcs").As("qty_pcs"),
-			goqu.C("inbound_headers.created_at").As("created_at"),
+			goqu.I("inbound_headers.trx_in_no").As("trx_no"),
+			goqu.I("inbound_headers.whs_id").As("warehouse_id"),
+			goqu.I("trx_in_d_product_id").As("product_id"),
+			goqu.I("trx_in_d_qty_dus").As("qty_dus"),
+			goqu.I("trx_in_d_qty_pcs").As("qty_pcs"),
+			goqu.I("inbound_headers.created_at").As("created_at"),
 		)
 
 	outbound := r.db.From("outbound_details").
-		Join(goqu.T("outbound_headers"),
-			goqu.On(goqu.C("trx_out_pk").Eq(goqu.C("trx_out_idf")))).
+		Join(
+			goqu.T("outbound_headers"),
+			goqu.On(goqu.I("outbound_headers.trx_out_pk").Eq(goqu.I("trx_out_idf"))),
+		).
 		Select(
 			goqu.V("'outbound'").As("trx_type"),
-			goqu.C("outbound_headers.trx_out_no").As("trx_no"),
-			goqu.C("outbound_headers.whs_id").As("warehouse_id"),
-			goqu.C("trx_out_d_product_id").As("product_id"),
-			goqu.L("(? * -1)", goqu.C("trx_out_d_qty_dus")).As("qty_dus"),
-			goqu.L("(? * -1)", goqu.C("trx_out_d_qty_pcs")).As("qty_pcs"),
-			goqu.C("outbound_headers.created_at").As("created_at"),
+			goqu.I("outbound_headers.trx_out_no").As("trx_no"),
+			goqu.I("outbound_headers.whs_id").As("warehouse_id"),
+			goqu.I("trx_out_d_product_id").As("product_id"),
+			goqu.L("(? * -1)", goqu.I("trx_out_d_qty_dus")).As("qty_dus"),
+			goqu.L("(? * -1)", goqu.I("trx_out_d_qty_pcs")).As("qty_pcs"),
+			goqu.I("outbound_headers.created_at").As("created_at"),
 		)
 
 	unionDS := inbound.UnionAll(outbound)
 
 	ds := r.db.From(unionDS.As("x"))
 
+	// filter
 	if f.ProductID != "" {
-		ds = ds.Where(goqu.C("product_id").Eq(f.ProductID))
+		ds = ds.Where(goqu.I("product_id").Eq(f.ProductID))
 	}
 	if f.WarehouseID != "" {
-		ds = ds.Where(goqu.C("warehouse_id").Eq(f.WarehouseID))
+		ds = ds.Where(goqu.I("warehouse_id").Eq(f.WarehouseID))
 	}
 	if f.StartDate != "" {
-		ds = ds.Where(goqu.C("created_at").Gte(f.StartDate))
+		ds = ds.Where(goqu.I("created_at").Gte(f.StartDate))
 	}
 	if f.EndDate != "" {
-		ds = ds.Where(goqu.C("created_at").Lte(f.EndDate))
+		ds = ds.Where(goqu.I("created_at").Lte(f.EndDate))
 	}
 
 	err := ds.ScanStructsContext(ctx, &result)

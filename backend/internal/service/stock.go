@@ -21,11 +21,3 @@ func (s stockService) Global(ctx context.Context) ([]dto.StockData, error) {
 func (s stockService) ByWarehouse(ctx context.Context, warehouseID string) ([]dto.StockData, error) {
 	return s.repo.GetStockByWarehouse(ctx, warehouseID)
 }
-
-func (s stockService) ByProduct(ctx context.Context, productID string) ([]dto.StockData, error) {
-	return s.repo.GetStockByProduct(ctx, productID)
-}
-
-func (s stockService) Mutation(ctx context.Context, f dto.StockMutationFilter) ([]dto.StockMutationData, error) {
-	return s.repo.GetMutation(ctx, f)
-}

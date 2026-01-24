@@ -1,18 +1,20 @@
 package dto
 
-import "database/sql"
+import (
+	"database/sql"
+)
 
 type StockData struct {
-	WarehouseID string       `json:"warehouseId"`
-	ProductID   string       `json:"productId"`
-	ProductName string       `json:"productName"`
-	QtyDus      int          `json:"qtyDus"`
-	QtyPcs      int          `json:"qtyPcs"`
-	UpdatedAt   sql.NullTime `json:"updatedAt"`
+	ProductID   string       `db:"product_id" json:"productId"`
+	WarehouseID string       `db:"warehouse_id" json:"warehouseId"`
+	ProductName string       `db:"product_name" json:"productName"`
+	QtyDus      int          `db:"qty_dus" json:"qtyDus"`
+	QtyPcs      int          `db:"qty_pcs" json:"qtyPcs"`
+	UpdatedAt   sql.NullTime `db:"updated_at" json:"updatedAt"`
 }
 
 type StockMutationData struct {
-	TrxType     string       `json:"trxType"` // inbound / outbound
+	TrxType     string       `json:"trxType"`
 	TrxNo       string       `json:"trxNo"`
 	WarehouseID string       `json:"warehouseId"`
 	ProductID   string       `json:"productId"`
@@ -21,7 +23,6 @@ type StockMutationData struct {
 	CreatedAt   sql.NullTime `json:"createdAt"`
 }
 
-// filter mutasi
 type StockMutationFilter struct {
 	ProductID   string
 	WarehouseID string
