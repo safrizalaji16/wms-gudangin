@@ -44,3 +44,24 @@ export const confirm = async (message) => {
         cancelButtonText: 'Cancel'
     })
 }
+
+export const confirmWithReason = async (message) => {
+    return await Swal.fire({
+        title: 'Cancellation reason',
+        text: message,
+        input: 'textarea',
+        inputPlaceholder: 'Enter cancellation reason',
+        inputValidator: (value) => {
+            if (!value || !value.trim()) {
+                return 'Cancellation reason is required';
+            }
+            return null;
+        },
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#d33',
+        cancelButtonColor: '#6b7280',
+        confirmButtonText: 'Cancel transaction',
+        cancelButtonText: 'Close'
+    })
+}

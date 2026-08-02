@@ -2,6 +2,7 @@ package repository
 
 import (
 	"backend/domain"
+	"backend/dto"
 	"context"
 	"database/sql"
 
@@ -18,10 +19,30 @@ func NewWarehouse(con *sql.DB) domain.WarehouseRepository {
 	}
 }
 
-func (w warehouseRepository) GetAll(ctx context.Context) (result []domain.Warehouse, err error) {
-	dataset := w.db.From("warehouses")
+func (w warehouseRepository) GetAll(ctx context.Context, filter dto.ListRequest) ([]domain.Warehouse, int, error) {
+	dataset := w.db.From("warehouses").Order(goqu.C("whs_name").Asc())
+	countDataset := w.db.From("warehouses")
+
+	if filter.Search != "" {
+		condition := goqu.C("whs_name").ILike("%" + filter.Search + "%")
+		dataset = dataset.Where(condition)
+		countDataset = countDataset.Where(condition)
+	}
+
+	var total int
+	_, err := countDataset.Select(goqu.COUNT("*")).Executor().ScanValContext(ctx, &total)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	if filter.HasPagination() {
+		offset := uint((filter.Page - 1) * filter.Limit)
+		dataset = dataset.Limit(uint(filter.Limit)).Offset(offset)
+	}
+
+	var result []domain.Warehouse
 	err = dataset.ScanStructsContext(ctx, &result)
-	return
+	return result, total, err
 }
 
 func (w warehouseRepository) GetByID(ctx context.Context, id string) (result domain.Warehouse, err error) {

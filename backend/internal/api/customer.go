@@ -3,10 +3,7 @@ package api
 import (
 	"backend/domain"
 	"backend/dto"
-	"backend/internal/util"
-	"context"
 	"net/http"
-	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -15,50 +12,52 @@ type customerApi struct {
 	customerService domain.CustomerService
 }
 
-func NewCustomer(app *fiber.App, customerService domain.CustomerService) {
+func NewCustomer(app *fiber.App, customerService domain.CustomerService, jwtSecret string) {
 	ca := customerApi{customerService: customerService}
 
 	app.Get("/api/customers", ca.Index)
-	app.Post("/api/customers", ca.Create)
-	app.Put("/api/customers/:id", ca.Update)
-	app.Delete("/api/customers/:id", ca.Delete)
 	app.Get("/api/customers/:id", ca.Show)
+	app.Post("/api/customers",
+		AuthMiddleware(jwtSecret),
+		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
+		ca.Create,
+	)
+	app.Put("/api/customers/:id",
+		AuthMiddleware(jwtSecret),
+		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
+		ca.Update,
+	)
+	app.Delete("/api/customers/:id",
+		AuthMiddleware(jwtSecret),
+		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
+		ca.Delete,
+	)
 }
 
 func (ca customerApi) Index(ctx *fiber.Ctx) error {
-	c, cancel := context.WithTimeout(ctx.Context(), 10*time.Second)
+	c, cancel := requestContext(ctx)
 	defer cancel()
 
-	res, err := ca.customerService.Index(c)
-
+	res, meta, err := ca.customerService.Index(c, listRequest(ctx))
 	if err != nil {
-		return ctx.Status(http.StatusInternalServerError).JSON(dto.CreateResponseError(err.Error()))
+		return errorResponse(ctx, err)
 	}
 
-	return ctx.JSON(dto.CreateResponseSuccess(res))
+	return listResponse(ctx, res, meta)
 }
 
 func (ca customerApi) Create(ctx *fiber.Ctx) error {
-	c, cancel := context.WithTimeout(ctx.Context(), 10*time.Second)
+	c, cancel := requestContext(ctx)
 	defer cancel()
 
 	var req dto.CreateCustomerRequest
-	if err := ctx.BodyParser(&req); err != nil {
-		return ctx.Status(http.StatusBadRequest).JSON(dto.CreateResponseError(err.Error()))
+	if err := validateRequest(ctx, &req); err != nil {
+		return err
 	}
 
-	fails := util.Validate(req)
-
-	if len(fails) > 0 {
-		return ctx.Status(http.StatusBadRequest).
-			JSON(dto.CreateResponseErrorData("Validation failed", fails))
-	}
-
-	created, err := ca.customerService.Create(c, req)
-
+	created, err := ca.customerService.Create(c, currentUser(ctx), req)
 	if err != nil {
-		return ctx.Status(http.StatusInternalServerError).
-			JSON(dto.CreateResponseError(err.Error()))
+		return errorResponse(ctx, err)
 	}
 
 	return ctx.Status(http.StatusCreated).
@@ -66,51 +65,43 @@ func (ca customerApi) Create(ctx *fiber.Ctx) error {
 }
 
 func (ca customerApi) Update(ctx *fiber.Ctx) error {
-	c, cancel := context.WithTimeout(ctx.Context(), 10*time.Second)
+	c, cancel := requestContext(ctx)
 	defer cancel()
 
 	var req dto.UpdateCustomerRequest
-	if err := ctx.BodyParser(&req); err != nil {
-		return ctx.SendStatus(http.StatusUnprocessableEntity)
-	}
-	fails := util.Validate(req)
-	if len(fails) > 0 {
-		return ctx.Status(http.StatusBadRequest).
-			JSON(dto.CreateResponseErrorData("Validation error", fails))
+	if err := validateRequest(ctx, &req); err != nil {
+		return err
 	}
 
 	req.CustomerPK = ctx.Params("id")
-	err := ca.customerService.Update(c, req)
+	err := ca.customerService.Update(c, currentUser(ctx), req)
 	if err != nil {
-		return ctx.Status(http.StatusInternalServerError).
-			JSON(dto.CreateResponseError(err.Error()))
+		return errorResponse(ctx, err)
 	}
-	return ctx.Status(http.StatusCreated).
+	return ctx.Status(http.StatusOK).
 		JSON(dto.CreateResponseSuccess(""))
 }
 
 func (ca customerApi) Delete(ctx *fiber.Ctx) error {
-	c, cancel := context.WithTimeout(ctx.Context(), 10*time.Second)
+	c, cancel := requestContext(ctx)
 	defer cancel()
 
 	id := ctx.Params("id")
-	err := ca.customerService.Delete(c, id)
+	err := ca.customerService.Delete(c, currentUser(ctx), id)
 	if err != nil {
-		return ctx.Status(http.StatusInternalServerError).
-			JSON(dto.CreateResponseError(err.Error()))
+		return errorResponse(ctx, err)
 	}
 	return ctx.SendStatus(http.StatusNoContent)
 }
 
 func (ca customerApi) Show(ctx *fiber.Ctx) error {
-	c, cancel := context.WithTimeout(ctx.Context(), 10*time.Second)
+	c, cancel := requestContext(ctx)
 	defer cancel()
 
 	id := ctx.Params("id")
 	res, err := ca.customerService.Show(c, id)
 	if err != nil {
-		return ctx.Status(http.StatusInternalServerError).
-			JSON(dto.CreateResponseError(err.Error()))
+		return errorResponse(ctx, err)
 	}
 	return ctx.Status(http.StatusOK).
 		JSON(dto.CreateResponseSuccess(res))

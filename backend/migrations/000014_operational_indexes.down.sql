@@ -1,0 +1,12 @@
+DROP INDEX IF EXISTS idx_outbound_details_header_id;
+DROP INDEX IF EXISTS idx_inbound_details_header_id;
+DROP INDEX IF EXISTS idx_outbound_headers_status_created_at;
+DROP INDEX IF EXISTS idx_outbound_headers_created_at;
+DROP INDEX IF EXISTS idx_inbound_headers_status_created_at;
+DROP INDEX IF EXISTS idx_inbound_headers_created_at;
+DROP INDEX IF EXISTS idx_stock_opnames_warehouse_created_at;
+DROP INDEX IF EXISTS idx_stock_adjustments_warehouse_created_at;
+DROP INDEX IF EXISTS idx_audit_logs_user_created_at;
+DROP INDEX IF EXISTS idx_audit_logs_created_at;
+DROP INDEX IF EXISTS idx_stock_mutations_warehouse_created_at;
+DROP INDEX IF EXISTS idx_stock_mutations_product_warehouse_created_at;

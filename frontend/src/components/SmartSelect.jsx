@@ -7,7 +7,8 @@ export default function SmartSelect({
     valueKey,
     value,
     onChange,
-    onCreate
+    onCreate,
+    placeholderLabel
 }) {
     const [search, setSearch] = useState("");
     const [open, setOpen] = useState(false);
@@ -32,12 +33,12 @@ export default function SmartSelect({
 
     return (
         <div className="relative" ref={wrap}>
-            {label && <div className="text-sm mb-1">{label}</div>}
+            {label && <label className="label">{label}</label>}
 
             <input
                 type="text"
-                className="border p-2 w-full rounded"
-                placeholder={`Cari / tambah ${label}...`}
+                className="form-control"
+                placeholder={`Cari / tambah ${placeholderLabel || label}...`}
                 value={search}
                 onChange={(e) => {
                     setSearch(e.target.value);
@@ -47,12 +48,12 @@ export default function SmartSelect({
             />
 
             {open && (
-                <div className="absolute bg-white border rounded shadow w-full max-h-56 overflow-auto z-20">
+                <div className="absolute bg-white border rounded-lg shadow w-full max-h-56 overflow-auto z-20">
 
                     {filtered.map((item) => (
                         <div
                             key={item[valueKey] || Math.random()}
-                            className="px-3 py-2 hover:bg-gray-100 cursor-pointer"
+                            className="px-3 py-2 hover:bg-gray-100 cursor-pointer text-sm"
                             onClick={() => {
                                 onChange(item[valueKey]);
                                 setSearch(item[labelKey]);
@@ -63,7 +64,7 @@ export default function SmartSelect({
                         </div>
                     ))}
 
-                    {filtered.length === 0 && search.trim() !== "" && (
+                    {onCreate && filtered.length === 0 && search.trim() !== "" && (
                         <div
                             className="px-3 py-2 cursor-pointer bg-blue-50 text-blue-700 hover:bg-blue-100"
                             onClick={async () => {

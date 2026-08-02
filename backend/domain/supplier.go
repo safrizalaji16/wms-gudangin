@@ -14,7 +14,7 @@ type Supplier struct {
 }
 
 type SupplierRepository interface {
-	GetAll(ctx context.Context) ([]Supplier, error)
+	GetAll(ctx context.Context, filter dto.ListRequest) ([]Supplier, int, error)
 	GetByID(ctx context.Context, id string) (Supplier, error)
 	Create(ctx context.Context, supplier *Supplier) (Supplier, error)
 	Update(ctx context.Context, supplier *Supplier) error
@@ -22,9 +22,9 @@ type SupplierRepository interface {
 }
 
 type SupplierService interface {
-	Index(ctx context.Context) ([]dto.SupplierData, error)
-	Create(ctx context.Context, req dto.CreateSupplierRequest) (dto.SupplierData, error)
-	Update(ctx context.Context, req dto.UpdateSupplierRequest) error
-	Delete(ctx context.Context, id string) error
+	Index(ctx context.Context, filter dto.ListRequest) ([]dto.SupplierData, dto.PaginationMeta, error)
+	Create(ctx context.Context, auth AuthUser, req dto.CreateSupplierRequest) (dto.SupplierData, error)
+	Update(ctx context.Context, auth AuthUser, req dto.UpdateSupplierRequest) error
+	Delete(ctx context.Context, auth AuthUser, id string) error
 	Show(ctx context.Context, id string) (dto.SupplierData, error)
 }

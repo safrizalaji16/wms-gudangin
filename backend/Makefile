@@ -32,3 +32,6 @@ migrateforce:
 # Development
 run: ## Run the application
 	go run ./main.go
+
+seed: ## Seed initial data
+	go run ./cmd/seed/main.go

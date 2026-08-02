@@ -3,6 +3,7 @@ package service
 import (
 	"backend/domain"
 	"backend/dto"
+	"backend/internal/util"
 	"context"
 	"database/sql"
 	"errors"
@@ -13,16 +14,17 @@ import (
 
 type supplierService struct {
 	supplierRepository domain.SupplierRepository
+	auditService       domain.AuditService
 }
 
-func NewSupplier(supplierRepository domain.SupplierRepository) domain.SupplierService {
-	return &supplierService{supplierRepository: supplierRepository}
+func NewSupplier(supplierRepository domain.SupplierRepository, auditService domain.AuditService) domain.SupplierService {
+	return &supplierService{supplierRepository: supplierRepository, auditService: auditService}
 }
 
-func (s supplierService) Index(ctx context.Context) ([]dto.SupplierData, error) {
-	suppliers, err := s.supplierRepository.GetAll(ctx)
+func (s supplierService) Index(ctx context.Context, filter dto.ListRequest) ([]dto.SupplierData, dto.PaginationMeta, error) {
+	suppliers, total, err := s.supplierRepository.GetAll(ctx, filter)
 	if err != nil {
-		return nil, err
+		return nil, dto.PaginationMeta{}, err
 	}
 
 	var supplierData []dto.SupplierData
@@ -35,10 +37,10 @@ func (s supplierService) Index(ctx context.Context) ([]dto.SupplierData, error) 
 		})
 	}
 
-	return supplierData, nil
+	return supplierData, dto.PaginationMeta{Page: filter.Page, Limit: filter.Limit, Total: total}, nil
 }
 
-func (s supplierService) Create(ctx context.Context, req dto.CreateSupplierRequest) (dto.SupplierData, error) {
+func (s supplierService) Create(ctx context.Context, auth domain.AuthUser, req dto.CreateSupplierRequest) (dto.SupplierData, error) {
 	supplier := domain.Supplier{
 		SupplierPK:   uuid.NewString(),
 		SupplierName: req.SupplierName,
@@ -50,6 +52,9 @@ func (s supplierService) Create(ctx context.Context, req dto.CreateSupplierReque
 	if err != nil {
 		return dto.SupplierData{}, err
 	}
+	if err := s.auditService.Log(ctx, nil, auth, domain.AuditCreate, "supplier", created.SupplierPK, "created supplier "+created.SupplierName); err != nil {
+		return dto.SupplierData{}, err
+	}
 
 	return dto.SupplierData{
 		SupplierPK:   created.SupplierPK,
@@ -59,7 +64,11 @@ func (s supplierService) Create(ctx context.Context, req dto.CreateSupplierReque
 	}, nil
 }
 
-func (s supplierService) Update(ctx context.Context, req dto.UpdateSupplierRequest) error {
+func (s supplierService) Update(ctx context.Context, auth domain.AuthUser, req dto.UpdateSupplierRequest) error {
+	if req.SupplierPK == "" {
+		return errors.New("supplier id is required")
+	}
+
 	persisted, err := s.supplierRepository.GetByID(ctx, req.SupplierPK)
 
 	if err != nil {
@@ -67,16 +76,23 @@ func (s supplierService) Update(ctx context.Context, req dto.UpdateSupplierReque
 	}
 
 	if persisted.SupplierPK == "" {
-		return errors.New("Data not found")
+		return util.ErrNotFound
 	}
 
 	persisted.SupplierName = req.SupplierName
 	persisted.UpdatedAt = sql.NullTime{Valid: true, Time: time.Now()}
 
-	return s.supplierRepository.Update(ctx, &persisted)
+	if err := s.supplierRepository.Update(ctx, &persisted); err != nil {
+		return err
+	}
+	return s.auditService.Log(ctx, nil, auth, domain.AuditUpdate, "supplier", persisted.SupplierPK, "updated supplier "+persisted.SupplierName)
 }
 
-func (s supplierService) Delete(ctx context.Context, id string) error {
+func (s supplierService) Delete(ctx context.Context, auth domain.AuthUser, id string) error {
+	if id == "" {
+		return errors.New("supplier id is required")
+	}
+
 	exist, err := s.supplierRepository.GetByID(ctx, id)
 
 	if err != nil {
@@ -84,13 +100,20 @@ func (s supplierService) Delete(ctx context.Context, id string) error {
 	}
 
 	if exist.SupplierPK == "" {
-		return errors.New("Data not found")
+		return util.ErrNotFound
 	}
 
-	return s.supplierRepository.Delete(ctx, id)
+	if err := s.supplierRepository.Delete(ctx, id); err != nil {
+		return err
+	}
+	return s.auditService.Log(ctx, nil, auth, domain.AuditDelete, "supplier", exist.SupplierPK, "deleted supplier "+exist.SupplierName)
 }
 
 func (s supplierService) Show(ctx context.Context, id string) (dto.SupplierData, error) {
+	if id == "" {
+		return dto.SupplierData{}, errors.New("supplier id is required")
+	}
+
 	supplier, err := s.supplierRepository.GetByID(ctx, id)
 
 	if err != nil {
@@ -98,7 +121,7 @@ func (s supplierService) Show(ctx context.Context, id string) (dto.SupplierData,
 	}
 
 	if supplier.SupplierPK == "" {
-		return dto.SupplierData{}, errors.New("Data not found")
+		return dto.SupplierData{}, util.ErrNotFound
 	}
 	return dto.SupplierData{
 		SupplierName: supplier.SupplierName,

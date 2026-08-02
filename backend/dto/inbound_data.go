@@ -3,14 +3,18 @@ package dto
 import "database/sql"
 
 type InboundHeaderData struct {
-	TrxInPK      string       `json:"trxInPK"`
-	TrxInNo      string       `json:"trxInNo"`
-	WhsID        string       `json:"whsId"`
-	TrxInDate    sql.NullTime `json:"trxInDate"`
-	TrxInSupplID string       `json:"trxInSupplId"`
-	TrxInNotes   string       `json:"trxInNotes"`
-	CreatedAt    sql.NullTime `json:"createdAt"`
-	UpdatedAt    sql.NullTime `json:"updatedAt"`
+	TrxInPK            string       `json:"trxInPK"`
+	TrxInNo            string       `json:"trxInNo"`
+	WhsID              string       `json:"whsId"`
+	WarehouseName      string       `json:"warehouseName"`
+	TrxInDate          sql.NullTime `json:"trxInDate"`
+	TrxInSupplID       string       `json:"trxInSupplId"`
+	SupplierName       string       `json:"supplierName"`
+	TrxInNotes         string       `json:"trxInNotes"`
+	Status             string       `json:"status"`
+	CancellationReason string       `json:"cancellationReason,omitempty"`
+	CreatedAt          sql.NullTime `json:"createdAt"`
+	UpdatedAt          sql.NullTime `json:"updatedAt"`
 
 	Details []InboundDetailData `json:"details"`
 }
@@ -19,8 +23,12 @@ type InboundDetailData struct {
 	TrxInDPK        string       `json:"trxInDPK"`
 	TrxInIDF        string       `json:"trxInIDF"`
 	TrxInDProductID string       `json:"trxInDProductId"`
+	ProductSKU      string       `json:"productSku"`
+	ProductName     string       `json:"productName"`
+	PcsPerDus       int          `json:"pcsPerDus"`
 	TrxInDQtyDus    int          `json:"trxInDQtyDus"`
 	TrxInDQtyPcs    int          `json:"trxInDQtyPcs"`
+	TotalPcs        int          `json:"totalPcs"`
 	CreatedAt       sql.NullTime `json:"createdAt"`
 	UpdatedAt       sql.NullTime `json:"updatedAt"`
 }
@@ -37,6 +45,6 @@ type CreateInboundRequest struct {
 
 type CreateInboundDetailRequest struct {
 	TrxInDProductID string `json:"trxInDProductId" validate:"required"`
-	TrxInDQtyDus    int    `json:"trxInDQtyDus" validate:"required"`
-	TrxInDQtyPcs    int    `json:"trxInDQtyPcs" validate:"required"`
+	TrxInDQtyDus    int    `json:"trxInDQtyDus"`
+	TrxInDQtyPcs    int    `json:"trxInDQtyPcs"`
 }

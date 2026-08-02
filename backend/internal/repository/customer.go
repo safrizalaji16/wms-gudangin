@@ -2,6 +2,7 @@ package repository
 
 import (
 	"backend/domain"
+	"backend/dto"
 	"context"
 	"database/sql"
 
@@ -18,10 +19,30 @@ func NewCustomer(con *sql.DB) domain.CustomerRepository {
 	}
 }
 
-func (c customerRepository) GetAll(ctx context.Context) (result []domain.Customer, err error) {
-	dataset := c.db.From("customers")
+func (c customerRepository) GetAll(ctx context.Context, filter dto.ListRequest) ([]domain.Customer, int, error) {
+	dataset := c.db.From("customers").Order(goqu.C("customer_name").Asc())
+	countDataset := c.db.From("customers")
+
+	if filter.Search != "" {
+		condition := goqu.C("customer_name").ILike("%" + filter.Search + "%")
+		dataset = dataset.Where(condition)
+		countDataset = countDataset.Where(condition)
+	}
+
+	var total int
+	_, err := countDataset.Select(goqu.COUNT("*")).Executor().ScanValContext(ctx, &total)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	if filter.HasPagination() {
+		offset := uint((filter.Page - 1) * filter.Limit)
+		dataset = dataset.Limit(uint(filter.Limit)).Offset(offset)
+	}
+
+	var result []domain.Customer
 	err = dataset.ScanStructsContext(ctx, &result)
-	return
+	return result, total, err
 }
 
 func (c customerRepository) GetByID(ctx context.Context, id string) (result domain.Customer, err error) {

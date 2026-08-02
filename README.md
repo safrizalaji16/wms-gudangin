@@ -1,6 +1,6 @@
-# samb-test
+# wms-gudangin
 
-samb-test is a warehouse and inventory management system built using **Go (Fiber)** and **PostgreSQL**, designed to handle inbound/outbound goods transactions and real-time stock reporting across multiple warehouses.
+wms-gudangin is a warehouse and inventory management system built using **Go (Fiber)** and **PostgreSQL**, designed to handle inbound/outbound goods transactions and real-time stock reporting across multiple warehouses.
 
 ---
 
@@ -122,8 +122,8 @@ GET /api/stock/mutation # Mutation history
 ## Installation
 
 ### 1. Clone Repository
-git clone https://github.com/safrizalaji16/samb-test
-cd samb-test/backend
+git clone https://github.com/safrizalaji16/wms-gudangin
+cd wms/backend
 
 
 ### 2. Setup PostgreSQL
@@ -154,3 +154,15 @@ go run main.go
 ## License
 
 This project is developed for testing and demonstration purposes.
+
+OWNER
+Email: owner@gudangin.com
+Password: admin123
+
+ADMIN
+Email: admin@gudangin.com
+Password: admin123
+
+WAREHOUSE_STAFF
+Email: staff@gudangin.com
+Password: admin123
