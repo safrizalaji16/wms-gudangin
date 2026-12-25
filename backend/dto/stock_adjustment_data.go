@@ -1,16 +1,14 @@
 package dto
 
-import "database/sql"
-
 type CreateStockAdjustmentRequest struct {
-	AdjustmentNo string                             `json:"adjustmentNo" validate:"required"`
-	WarehouseID  string                             `json:"warehouseId" validate:"required"`
+	AdjustmentNo string                             `json:"adjustmentNo" validate:"required,max=100"`
+	WarehouseID  string                             `json:"warehouseId" validate:"required,uuid"`
 	Note         string                             `json:"note"`
-	Items        []CreateStockAdjustmentItemRequest `json:"items" validate:"required,dive"`
+	Items        []CreateStockAdjustmentItemRequest `json:"items" validate:"required,min=1,max=200,dive"`
 }
 
 type CreateStockAdjustmentItemRequest struct {
-	ProductID string `json:"productId" validate:"required"`
+	ProductID string `json:"productId" validate:"required,uuid"`
 	QtyPcs    int    `json:"qtyPcs"`
 }
 
@@ -23,7 +21,7 @@ type StockAdjustmentData struct {
 	CreatedBy      string                    `json:"createdBy,omitempty"`
 	CreatedByName  string                    `json:"createdByName,omitempty"`
 	CreatedByEmail string                    `json:"createdByEmail,omitempty"`
-	CreatedAt      sql.NullTime              `json:"createdAt,omitempty"`
+	CreatedAt      Timestamp                 `json:"createdAt"`
 	Items          []StockAdjustmentItemData `json:"items"`
 }
 

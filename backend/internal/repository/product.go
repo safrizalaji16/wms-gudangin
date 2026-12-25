@@ -14,88 +14,78 @@ type productRepository struct {
 }
 
 func NewProduct(con *sql.DB) domain.ProductRepository {
-	return &productRepository{
-		db: goqu.New("default", con),
-	}
+	return &productRepository{db: goqu.New(goquDialect, con)}
 }
 
-func (p productRepository) GetAll(ctx context.Context, filter dto.ListRequest) ([]domain.Product, int, error) {
-	dataset := p.db.From("products").Order(goqu.C("product_name").Asc())
-	countDataset := p.db.From("products")
+var productSortColumns = map[string]string{
+	"sku":         "sku",
+	"productName": "product_name",
+	"pcsPerDus":   "pcs_per_dus",
+	"minStockPcs": "min_stock_pcs",
+	"updatedAt":   "updated_at",
+}
 
+func (r productRepository) GetAll(ctx context.Context, filter dto.ListRequest) ([]domain.Product, int, error) {
+	dataset := r.db.From("products")
 	if filter.Search != "" {
-		condition := goqu.Or(
-			goqu.C("product_name").ILike("%"+filter.Search+"%"),
-			goqu.C("sku").ILike("%"+filter.Search+"%"),
-		)
-		dataset = dataset.Where(condition)
-		countDataset = countDataset.Where(condition)
+		dataset = dataset.Where(matchesAny(filter.Search, "product_name", "sku"))
 	}
 
-	var total int
-	_, err := countDataset.Select(goqu.COUNT("*")).Executor().ScanValContext(ctx, &total)
+	total, err := countRows(ctx, dataset)
 	if err != nil {
 		return nil, 0, err
 	}
 
-	if filter.HasPagination() {
-		offset := uint((filter.Page - 1) * filter.Limit)
-		dataset = dataset.Limit(uint(filter.Limit)).Offset(offset)
-	}
-
+	dataset = sortRows(dataset, filter, productSortColumns, goqu.I("product_name").Asc(), "product_pk")
 	var result []domain.Product
-	err = dataset.ScanStructsContext(ctx, &result)
-	return result, total, err
+	err = paginate(dataset, filter.Page, filter.Limit).ScanStructsContext(ctx, &result)
+	return result, total, translateError(err)
 }
 
-func (p productRepository) GetByID(ctx context.Context, id string) (result domain.Product, err error) {
-	dataset := p.db.From("products").Where(goqu.C("product_pk").Eq(id))
-	_, err = dataset.ScanStructContext(ctx, &result)
-	return
-}
-
-func (p productRepository) GetBySKU(ctx context.Context, sku string) (result domain.Product, err error) {
-	dataset := p.db.From("products").Where(goqu.C("sku").Eq(sku))
-	found, err := dataset.ScanStructContext(ctx, &result)
-	if err != nil {
-		return domain.Product{}, err
-	}
-	if !found {
-		return domain.Product{}, nil
-	}
-	return result, nil
-}
-
-func (p productRepository) Create(ctx context.Context, product *domain.Product) (domain.Product, error) {
+func (r productRepository) GetByID(ctx context.Context, id string) (domain.Product, error) {
 	var result domain.Product
+	_, err := r.db.From("products").Where(goqu.C("product_pk").Eq(id)).ScanStructContext(ctx, &result)
+	return result, translateError(err)
+}
 
-	ds := p.db.Insert("products").
-		Rows(product).
-		Returning(
-			goqu.C("product_pk"),
-			goqu.C("sku"),
-			goqu.C("product_name"),
-			goqu.C("pcs_per_dus"),
-			goqu.C("created_at"),
-			goqu.C("updated_at"),
-		)
-
-	_, err := ds.Executor().ScanStructContext(ctx, &result)
-	if err != nil {
-		return domain.Product{}, err
+func (r productRepository) GetByIDs(ctx context.Context, ids []string) ([]domain.Product, error) {
+	if len(ids) == 0 {
+		return nil, nil
 	}
-
-	return result, nil
+	var result []domain.Product
+	err := r.db.From("products").Where(goqu.C("product_pk").In(ids)).ScanStructsContext(ctx, &result)
+	return result, translateError(err)
 }
 
-func (p productRepository) Update(ctx context.Context, product *domain.Product) error {
-	exceutor := p.db.Update("products").Set(product).Where(goqu.C("product_pk").Eq(product.ProductPK)).Executor()
-	_, err := exceutor.ExecContext(ctx)
-	return err
+func (r productRepository) GetBySKU(ctx context.Context, sku string) (domain.Product, error) {
+	var result domain.Product
+	_, err := r.db.From("products").Where(goqu.C("sku").Eq(sku)).ScanStructContext(ctx, &result)
+	return result, translateError(err)
 }
 
-func (p productRepository) Delete(ctx context.Context, id string) error {
-	executor := p.db.Delete("products").Where(goqu.C("product_pk").Eq(id)).Executor()
-	_, err := executor.ExecContext(ctx)
-	return err
+func (r productRepository) Create(ctx context.Context, tx domain.Transaction, product *domain.Product) error {
+	db, err := goquTransaction(tx)
+	if err != nil {
+		return err
+	}
+	_, err = db.Insert("products").Rows(product).Executor().ExecContext(ctx)
+	return translateError(err)
+}
+
+func (r productRepository) Update(ctx context.Context, tx domain.Transaction, product *domain.Product) error {
+	db, err := goquTransaction(tx)
+	if err != nil {
+		return err
+	}
+	_, err = db.Update("products").Set(product).Where(goqu.C("product_pk").Eq(product.ProductPK)).Executor().ExecContext(ctx)
+	return translateError(err)
+}
+
+func (r productRepository) Delete(ctx context.Context, tx domain.Transaction, id string) error {
+	db, err := goquTransaction(tx)
+	if err != nil {
+		return err
+	}
+	_, err = db.Delete("products").Where(goqu.C("product_pk").Eq(id)).Executor().ExecContext(ctx)
+	return translateError(err)
 }

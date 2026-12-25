@@ -1,11 +1,11 @@
 import { getUser } from "../libs/auth";
 
-export function canManageMasterData() {
-  const role = getUser()?.roleCode;
-  return role === "OWNER" || role === "ADMIN";
-}
+const MANAGERS = ["OWNER", "ADMIN"];
 
-export function canManageInventoryTransactions() {
-  const role = getUser()?.roleCode;
-  return role === "OWNER" || role === "ADMIN" || role === "WAREHOUSE_STAFF";
-}
+const hasRole = (roles) => roles.includes(getUser()?.roleCode);
+
+// These only decide what the interface shows. The API enforces the same rules.
+export const canManageMasterData = () => hasRole(MANAGERS);
+export const canCancelTransactions = () => hasRole(MANAGERS);
+export const canExportReports = () => hasRole(MANAGERS);
+export const canManageUsers = () => hasRole(["OWNER"]);

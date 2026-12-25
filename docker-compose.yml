@@ -1,22 +1,37 @@
 services:
   postgres:
     image: postgres:18-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME:-wms-gudangin}
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
       TZ: ${DB_TZ:-Asia/Jakarta}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # PostgreSQL 18 stores PGDATA under /var/lib/postgresql/18/docker.
+      - postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 5
+    # Only reachable from this machine. Docker port rules bypass host firewalls.
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+
+  migrate:
+    image: migrate/migrate:v4.19.1
+    volumes:
+      - ./backend/migrations:/migrations:ro
+    # DB_USER / DB_PASSWORD must be URI-safe (hex-generated secrets are safe).
+    command: ["-path", "/migrations", "-database", "postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@postgres:5432/${DB_NAME:-wms-gudangin}?sslmode=${DB_SSLMODE:-disable}", "up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   backend:
+    restart: unless-stopped
     build:
       context: ./backend
     environment:
@@ -39,20 +54,29 @@ services:
       SERVER_IDLE_TIMEOUT_SECONDS: ${SERVER_IDLE_TIMEOUT_SECONDS:-60}
       SERVER_REQUEST_TIMEOUT_SECONDS: ${SERVER_REQUEST_TIMEOUT_SECONDS:-10}
       SERVER_BODY_LIMIT_BYTES: ${SERVER_BODY_LIMIT_BYTES:-1048576}
+      # nginx reaches the backend over a private Docker network and sets X-Real-IP.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      ENABLE_SECURITY_HEADERS: ${ENABLE_SECURITY_HEADERS:-true}
+      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS:-25}
+      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS:-5}
       PAGINATION_DEFAULT_LIMIT: ${PAGINATION_DEFAULT_LIMIT:-10}
       PAGINATION_MAX_LIMIT: ${PAGINATION_MAX_LIMIT:-100}
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/ready"]
       interval: 30s
       timeout: 3s
       retries: 3
+    # Clients use the frontend proxy; the direct port is for local tooling.
     ports:
-      - "${BACKEND_PORT:-3000}:3000"
+      - "127.0.0.1:${BACKEND_PORT:-3000}:3000"
 
   frontend:
+    restart: unless-stopped
     build:
       context: ./frontend
       args:

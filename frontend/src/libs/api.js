@@ -1,13 +1,17 @@
-import axios from 'axios';
-import { getToken, clearAuth } from './auth';
+import axios from "axios";
+import { clearAuth, getToken } from "./auth";
 
-const apiBaseURL = (import.meta.env.VITE_API_URL || 'http://localhost:3000')
-  .replace(/\/$/, '')
-  .replace(/\/api$/, '');
+const LOGIN_PATH = "/auth/login";
 
-const api = axios.create({
-  baseURL: `${apiBaseURL}/api`,
-});
+// Without VITE_API_URL the API is expected on the same origin: nginx proxies
+// /api in Docker and Vite does so in development.
+const apiBaseURL = (import.meta.env.VITE_API_URL || "")
+  .replace(/\/$/, "")
+  .replace(/\/api$/, "");
+
+export const apiURL = (path) => `${apiBaseURL}/api${path}`;
+
+const api = axios.create({ baseURL: apiURL(""), timeout: 30000 });
 
 api.interceptors.request.use((config) => {
   const token = getToken();
@@ -18,16 +22,14 @@ api.interceptors.request.use((config) => {
 });
 
 api.interceptors.response.use(
-  (res) => res,
-  (err) => {
-    if (err.response?.status === 401) {
+  (response) => response,
+  (error) => {
+    // A rejected login is an answer for the login form, not an expired session.
+    if (error.response?.status === 401 && error.config?.url !== LOGIN_PATH) {
       clearAuth();
-      window.location.href = '/login';
+      window.location.assign("/login?expired=1");
     }
-    if (err.response?.status === 403) {
-      alert("You don't have permission to perform this action.");
-    }
-    return Promise.reject(err);
+    return Promise.reject(error);
   }
 );
 

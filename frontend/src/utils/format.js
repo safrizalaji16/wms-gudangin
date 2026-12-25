@@ -1,32 +1,50 @@
+const numberFormat = new Intl.NumberFormat("id-ID");
+const dateFormat = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric" });
+const dateTimeFormat = new Intl.DateTimeFormat("id-ID", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+// A plain date has no time zone, so it must not be read as midnight UTC.
+function toDate(value) {
+  if (!value) return null;
+  const parts = DATE_ONLY.exec(value);
+  const date = parts ? new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3])) : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 export function formatDate(value) {
-  if (!value) return "-";
-  const raw = value.Time || value.time || value;
-  if (!raw) return "-";
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleDateString("id-ID");
+  const date = toDate(value);
+  return date ? dateFormat.format(date) : "-";
 }
 
-export function extractApiError(error) {
-  const data = error?.response?.data;
-  if (!data) return error?.message || "Request failed";
-  if (data.errors && typeof data.errors === "object" && !Array.isArray(data.errors)) {
-    return Object.values(data.errors).join(", ");
-  }
-  if (Array.isArray(data.errors) && data.errors.length > 0) {
-    return data.errors.join(", ");
-  }
-  return data.message || "Request failed";
+export function formatDateTime(value) {
+  const date = toDate(value);
+  return date ? dateTimeFormat.format(date) : "-";
 }
 
-export function toPaginatedPayload(data, fallbackPage = 1, fallbackLimit = 10) {
-  if (data?.items) return data;
-  const items = Array.isArray(data) ? data : [];
-  return {
-    items,
-    total: items.length,
-    page: fallbackPage,
-    limit: fallbackLimit,
-    totalPages: items.length > 0 ? 1 : 0,
-  };
+export function formatNumber(value) {
+  return numberFormat.format(Number(value) || 0);
+}
+
+export function formatSignedNumber(value) {
+  const number = Number(value) || 0;
+  if (number === 0) return "0";
+  return `${number > 0 ? "+" : "−"}${numberFormat.format(Math.abs(number))}`;
+}
+
+const pad = (value) => String(value).padStart(2, "0");
+
+export function todayISO(now = new Date()) {
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+export function suggestDocumentNo(prefix, now = new Date()) {
+  const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `${prefix}-${todayISO(now).replaceAll("-", "")}-${time}`;
 }

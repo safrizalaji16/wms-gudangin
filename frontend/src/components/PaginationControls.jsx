@@ -1,49 +1,33 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { formatNumber } from "../utils/format";
 import Button from "./Button";
 
+const PAGE_SIZES = [10, 20, 50, 100];
+
 export default function PaginationControls({ page, totalPages, total, limit, onPageChange, onLimitChange }) {
-  const safeTotalPages = Math.max(totalPages || 0, 1);
-  const start = total ? ((page - 1) * limit) + 1 : 0;
-  const end = total ? Math.min(page * limit, total) : 0;
+  const start = total ? (page - 1) * limit + 1 : 0;
+  const end = Math.min(page * limit, total);
 
   return (
-    <div className="flex flex-col gap-3 border-t border-gray-100 px-1 pt-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+    <nav aria-label="Navigasi halaman" className="flex flex-col gap-3 px-1 pt-4 text-sm sm:flex-row sm:items-center sm:justify-between">
       <div className="text-muted">
-        Menampilkan {start}-{end} dari {total || 0} data
+        Menampilkan {formatNumber(start)}–{formatNumber(end)} dari {formatNumber(total)} data
       </div>
       <div className="flex items-center gap-2">
         <select
-          className="form-control"
+          className="form-control w-auto"
           value={limit}
           onChange={(event) => onLimitChange(Number(event.target.value))}
           aria-label="Jumlah data per halaman"
         >
-          {[10, 20, 50].map((value) => (
+          {PAGE_SIZES.map((value) => (
             <option key={value} value={value}>{value} / halaman</option>
           ))}
         </select>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          icon={ChevronLeft}
-          aria-label="Halaman sebelumnya"
-          disabled={page <= 1}
-          onClick={() => onPageChange(page - 1)}
-        />
-        <span className="px-2">
-          {page} / {safeTotalPages}
-        </span>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          icon={ChevronRight}
-          aria-label="Halaman berikutnya"
-          disabled={page >= safeTotalPages}
-          onClick={() => onPageChange(page + 1)}
-        />
+        <Button variant="outline" size="sm" icon={ChevronLeft} aria-label="Halaman sebelumnya" disabled={page <= 1} onClick={() => onPageChange(page - 1)} />
+        <span className="whitespace-nowrap px-2 tabular-nums">{formatNumber(page)} / {formatNumber(totalPages)}</span>
+        <Button variant="outline" size="sm" icon={ChevronRight} aria-label="Halaman berikutnya" disabled={page >= totalPages} onClick={() => onPageChange(page + 1)} />
       </div>
-    </div>
+    </nav>
   );
 }

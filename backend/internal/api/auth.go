@@ -3,20 +3,25 @@ package api
 import (
 	"backend/domain"
 	"backend/dto"
-	"net/http"
 
 	"github.com/gofiber/fiber/v2"
 )
 
 type authApi struct {
 	authService domain.AuthService
+	userService domain.UserService
 }
 
-func NewAuth(app *fiber.App, authService domain.AuthService, jwtSecret string) {
+// NewLogin registers the only business endpoint that needs no token.
+func NewLogin(app *fiber.App, authService domain.AuthService) {
 	handler := authApi{authService: authService}
+	app.Post("/api/auth/login", append(limitFailedLogins(), handler.Login)...)
+}
 
-	app.Post("/api/auth/login", handler.Login)
-	app.Post("/api/users", AuthMiddleware(jwtSecret), RequireRoles(domain.RoleOwner, domain.RoleAdmin), handler.CreateUser)
+func NewAccount(app *fiber.App, authService domain.AuthService, userService domain.UserService) {
+	handler := authApi{authService: authService, userService: userService}
+	app.Get("/api/auth/me", handler.Me)
+	app.Put("/api/auth/password", handler.ChangePassword)
 }
 
 func (a authApi) Login(ctx *fiber.Ctx) error {
@@ -24,7 +29,7 @@ func (a authApi) Login(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.LoginRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 
@@ -32,23 +37,31 @@ func (a authApi) Login(ctx *fiber.Ctx) error {
 	if err != nil {
 		return errorResponse(ctx, err)
 	}
-
-	return ctx.Status(http.StatusOK).JSON(dto.CreateResponseSuccess(res))
+	return ctx.JSON(dto.CreateResponseSuccess(res))
 }
 
-func (a authApi) CreateUser(ctx *fiber.Ctx) error {
+func (a authApi) Me(ctx *fiber.Ctx) error {
 	c, cancel := requestContext(ctx)
 	defer cancel()
 
-	var req dto.CreateUserRequest
-	if err := validateRequest(ctx, &req); err != nil {
-		return err
-	}
-
-	res, err := a.authService.CreateUser(c, currentUser(ctx), req)
+	res, err := a.authService.Profile(c, currentUser(ctx))
 	if err != nil {
 		return errorResponse(ctx, err)
 	}
+	return ctx.JSON(dto.CreateResponseSuccess(res))
+}
 
-	return ctx.Status(http.StatusCreated).JSON(dto.CreateResponseSuccess(res))
+func (a authApi) ChangePassword(ctx *fiber.Ctx) error {
+	c, cancel := requestContext(ctx)
+	defer cancel()
+
+	var req dto.ChangePasswordRequest
+	if valid, err := validateRequest(ctx, &req); !valid {
+		return err
+	}
+
+	if err := a.userService.ChangeOwnPassword(c, currentUser(ctx), req); err != nil {
+		return errorResponse(ctx, err)
+	}
+	return ctx.JSON(dto.CreateResponseSuccess(""))
 }

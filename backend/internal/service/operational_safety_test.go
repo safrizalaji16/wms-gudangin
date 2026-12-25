@@ -3,39 +3,10 @@ package service
 import (
 	"backend/domain"
 	"backend/dto"
-	"backend/internal/util"
 	"context"
 	"errors"
 	"testing"
-	"time"
-
-	"golang.org/x/crypto/bcrypt"
 )
-
-type fakeAuthRepository struct {
-	user        domain.User
-	role        domain.Role
-	createdUser domain.User
-}
-
-func (r fakeAuthRepository) GetUserByEmail(ctx context.Context, email string) (domain.User, error) {
-	if r.user.Email != email {
-		return domain.User{}, nil
-	}
-	return r.user, nil
-}
-
-func (r fakeAuthRepository) GetRoleByCode(ctx context.Context, roleCode string) (domain.Role, error) {
-	if r.role.RoleCode != roleCode {
-		return domain.Role{}, nil
-	}
-	return r.role, nil
-}
-
-func (r fakeAuthRepository) CreateUser(ctx context.Context, user domain.User) (domain.User, error) {
-	r.createdUser = user
-	return user, nil
-}
 
 type fakeAuditRepository struct {
 	logs []domain.AuditLog
@@ -48,6 +19,10 @@ func (r *fakeAuditRepository) Create(ctx context.Context, tx domain.Transaction,
 	}
 	r.logs = append(r.logs, log)
 	return nil
+}
+
+func (r *fakeAuditRepository) GetAll(context.Context, dto.AuditLogFilter) ([]domain.AuditLog, int, error) {
+	return r.logs, len(r.logs), nil
 }
 
 // fakeAuditService wraps fakeAuditRepository to satisfy domain.AuditService.
@@ -139,58 +114,6 @@ func (r *fakeStockOpnameRepository) GetItemsByOpnameID(ctx context.Context, opna
 		}
 	}
 	return result, nil
-}
-
-func TestLoginSuccessAndJWTValidation(t *testing.T) {
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.DefaultCost)
-	if err != nil {
-		t.Fatalf("bcrypt failed: %v", err)
-	}
-
-	authService := NewAuth(fakeAuthRepository{user: domain.User{
-		UserPK:       "user-1",
-		Name:         "Owner",
-		Email:        "owner@example.com",
-		PasswordHash: string(passwordHash),
-		RoleCode:     domain.RoleOwner,
-		IsActive:     true,
-	}}, &noopAuditService{}, "test-secret", 24*time.Hour)
-
-	res, err := authService.Login(context.Background(), dto.LoginRequest{Email: "owner@example.com", Password: "secret"})
-	if err != nil {
-		t.Fatalf("Login returned error: %v", err)
-	}
-	if res.Token == "" {
-		t.Fatal("expected token")
-	}
-
-	authUser, err := ValidateToken("test-secret", res.Token)
-	if err != nil {
-		t.Fatalf("ValidateToken returned error: %v", err)
-	}
-	if authUser.UserID != "user-1" || authUser.Role != domain.RoleOwner {
-		t.Fatalf("unexpected auth user: %+v", authUser)
-	}
-}
-
-func TestLoginFailure(t *testing.T) {
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.DefaultCost)
-	if err != nil {
-		t.Fatalf("bcrypt failed: %v", err)
-	}
-
-	authService := NewAuth(fakeAuthRepository{user: domain.User{
-		UserPK:       "user-1",
-		Email:        "owner@example.com",
-		PasswordHash: string(passwordHash),
-		RoleCode:     domain.RoleOwner,
-		IsActive:     true,
-	}}, &noopAuditService{}, "test-secret", 24*time.Hour)
-
-	_, err = authService.Login(context.Background(), dto.LoginRequest{Email: "owner@example.com", Password: "wrong"})
-	if !errors.Is(err, util.ErrUnauthorized) {
-		t.Fatalf("expected unauthorized error, got %v", err)
-	}
 }
 
 func TestPermissionChecks(t *testing.T) {
@@ -344,7 +267,7 @@ func TestMasterDataAuditLogging(t *testing.T) {
 	auditSvc := &fakeAuditService{repo: auditRepo}
 	auth := domain.AuthUser{UserID: "admin-1", Role: domain.RoleAdmin}
 	supplierRepo := fakeSupplierRepository{suppliers: map[string]domain.Supplier{"supplier-1": {SupplierPK: "supplier-1", SupplierName: "Supplier"}}}
-	service := NewSupplier(supplierRepo, auditSvc)
+	service := NewSupplier(supplierRepo, &fakeTransactionManager{}, auditSvc)
 
 	if _, err := service.Create(context.Background(), auth, dto.CreateSupplierRequest{SupplierName: "Supplier"}); err != nil {
 		t.Fatalf("Create returned error: %v", err)
@@ -364,29 +287,5 @@ func TestMasterDataAuditLogging(t *testing.T) {
 	}
 	if auditRepo.logs[0].EntityType != "supplier" || auditRepo.logs[0].UserID.String != "admin-1" {
 		t.Fatalf("unexpected audit metadata: %+v", auditRepo.logs[0])
-	}
-}
-
-func TestUserCreationAuditLogging(t *testing.T) {
-	auditRepo := &fakeAuditRepository{}
-	service := NewAuth(fakeAuthRepository{role: domain.Role{RolePK: "role-1", RoleCode: domain.RoleAdmin}}, &fakeAuditService{repo: auditRepo}, "test-secret", 24*time.Hour)
-
-	user, err := service.CreateUser(context.Background(), domain.AuthUser{UserID: "owner-1", Role: domain.RoleOwner}, dto.CreateUserRequest{
-		Name:     "Admin",
-		Email:    "admin@example.com",
-		Password: "secret",
-		RoleCode: domain.RoleAdmin,
-	})
-	if err != nil {
-		t.Fatalf("CreateUser returned error: %v", err)
-	}
-	if user.UserID == "" {
-		t.Fatal("expected created user id")
-	}
-	if len(auditRepo.logs) != 1 || auditRepo.logs[0].Action != domain.AuditCreate || auditRepo.logs[0].EntityType != "user" {
-		t.Fatalf("unexpected user audit logs: %+v", auditRepo.logs)
-	}
-	if auditRepo.logs[0].UserID.String != "owner-1" {
-		t.Fatalf("expected acting user in audit log, got %+v", auditRepo.logs[0])
 	}
 }

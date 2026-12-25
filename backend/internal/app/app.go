@@ -2,12 +2,10 @@ package app
 
 import (
 	"database/sql"
-	"log"
 	"time"
 
 	"backend/internal/api"
 	"backend/internal/config"
-	"backend/internal/connection"
 	"backend/internal/repository"
 	"backend/internal/service"
 
@@ -19,124 +17,115 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/requestid"
 )
 
-type Application struct {
-	Config *config.Config
-	DB     *sql.DB
-	Fiber  *fiber.App
-}
+// New builds the HTTP application on an open database.
+func New(cnf config.Config, db *sql.DB) (*fiber.App, error) {
+	if err := cnf.Validate(); err != nil {
+		return nil, err
+	}
+	location, err := cnf.Database.Location()
+	if err != nil {
+		return nil, err
+	}
 
-func New() *Application {
-	cnf := config.Get()
-	dbConnection := connection.GetDatabase(cnf.Database)
-	api.ConfigureRuntime(*cnf)
+	api.ConfigureRuntime(cnf)
 	fiberApp := fiber.New(fiber.Config{
-		BodyLimit:         cnf.Server.BodyLimitBytes,
-		ReadTimeout:       time.Duration(cnf.Server.ReadTimeoutSeconds) * time.Second,
-		WriteTimeout:      time.Duration(cnf.Server.WriteTimeoutSeconds) * time.Second,
-		IdleTimeout:       time.Duration(cnf.Server.IdleTimeoutSeconds) * time.Second,
-		ProxyHeader:       fiber.HeaderXForwardedFor,
-		TrustedProxies:    cnf.Server.TrustedProxies,
-		EnablePrintRoutes: cnf.App.Env == "development",
-		// Prevent raw Fiber/Go internal error details from reaching clients
-		ErrorHandler: func(c *fiber.Ctx, err error) error {
-			return c.Status(fiber.StatusInternalServerError).
-				JSON(map[string]any{"success": false, "message": "internal server error"})
-		},
+		AppName:               "Gudangin WMS",
+		DisableStartupMessage: true,
+		BodyLimit:             cnf.Server.BodyLimitBytes,
+		ReadTimeout:           time.Duration(cnf.Server.ReadTimeoutSeconds) * time.Second,
+		WriteTimeout:          time.Duration(cnf.Server.WriteTimeoutSeconds) * time.Second,
+		IdleTimeout:           time.Duration(cnf.Server.IdleTimeoutSeconds) * time.Second,
+		// The client address is only taken from X-Real-IP when the request comes
+		// from a trusted proxy. Anyone else could forge it.
+		EnableTrustedProxyCheck: true,
+		TrustedProxies:          cnf.Server.TrustedProxies,
+		ProxyHeader:             "X-Real-IP",
+		EnableIPValidation:      true,
+		ErrorHandler:            api.ErrorHandler,
 	})
-	fiberApp.Use(recover.New())
 	fiberApp.Use(requestid.New())
 	fiberApp.Use(logger.New(logger.Config{
 		Format: `{"time":"${time}","level":"info","requestId":"${locals:requestid}","status":${status},"method":"${method}","path":"${path}","latency":"${latency}","ip":"${ip}","error":"${error}"}` + "\n",
 	}))
+	fiberApp.Use(recover.New())
 	if cnf.Security.EnableSecurityHeaders {
 		fiberApp.Use(helmet.New())
 	}
 	fiberApp.Use(cors.New(cors.Config{
-		AllowOrigins: cnf.CORS.AllowOrigins,
-		AllowMethods: cnf.CORS.AllowMethods,
-		AllowHeaders: cnf.CORS.AllowHeaders,
+		AllowOrigins:  cnf.CORS.AllowOrigins,
+		AllowMethods:  cnf.CORS.AllowMethods,
+		AllowHeaders:  cnf.CORS.AllowHeaders,
+		ExposeHeaders: fiber.HeaderContentDisposition,
 	}))
 
-	log.Printf("starting Gudangin WMS env=%s host=%s port=%s db_host=%s db_name=%s cors_origins=%s",
-		cnf.App.Env,
-		cnf.Server.Host,
-		cnf.Server.Port,
-		cnf.Database.Host,
-		cnf.Database.Name,
-		cnf.CORS.AllowOrigins,
-	)
-
-	registerRoutes(fiberApp, dbConnection, *cnf)
-
-	return &Application{
-		Config: cnf,
-		DB:     dbConnection,
-		Fiber:  fiberApp,
-	}
+	registerRoutes(fiberApp, db, cnf, location)
+	return fiberApp, nil
 }
 
-func registerRoutes(fiberApp *fiber.App, dbConnection *sql.DB, cnf config.Config) {
-	api.NewHealth(fiberApp, dbConnection)
-	authRepository := repository.NewAuth(dbConnection)
-	supplierRepository := repository.NewSupplier(dbConnection)
-	customerRepository := repository.NewCustomer(dbConnection)
-	productRepository := repository.NewProduct(dbConnection)
-	warehouseRepository := repository.NewWarehouse(dbConnection)
-	inboundRepository := repository.NewInbound(dbConnection)
-	outboundRepository := repository.NewOutbound(dbConnection)
-	stockRepository := repository.NewStock(dbConnection)
-	auditRepository := repository.NewAudit(dbConnection)
-	stockAdjustmentRepository := repository.NewStockAdjustment(dbConnection)
-	stockOpnameRepository := repository.NewStockOpname(dbConnection)
+func registerRoutes(fiberApp *fiber.App, db *sql.DB, cnf config.Config, location *time.Location) {
+	transactions := repository.NewTransactionManager(db)
+	userRepository := repository.NewUser(db)
+	supplierRepository := repository.NewSupplier(db)
+	customerRepository := repository.NewCustomer(db)
+	productRepository := repository.NewProduct(db)
+	warehouseRepository := repository.NewWarehouse(db)
+	inboundRepository := repository.NewInbound(db)
+	outboundRepository := repository.NewOutbound(db)
+	stockRepository := repository.NewStock(db)
+	auditRepository := repository.NewAudit(db)
+	stockAdjustmentRepository := repository.NewStockAdjustment(db)
+	stockOpnameRepository := repository.NewStockOpname(db)
+	dashboardRepository := repository.NewDashboard(db)
 
 	auditService := service.NewAudit(auditRepository)
-	authService := service.NewAuth(authRepository, auditService, cnf.JWT.Secret, time.Duration(cnf.JWT.ExpirationHours)*time.Hour)
-	supplierService := service.NewSupplier(supplierRepository, auditService)
-	customerService := service.NewCustomer(customerRepository, auditService)
-	productService := service.NewProduct(productRepository, auditService)
-	warehouseService := service.NewWarehouse(warehouseRepository, auditService)
-	inboundService := service.NewInboundService(
+	authService := service.NewAuth(userRepository, cnf.JWT.Secret, time.Duration(cnf.JWT.ExpirationHours)*time.Hour)
+	userService := service.NewUser(userRepository, transactions, auditService)
+
+	// Public routes. Everything registered after Authenticate needs a token.
+	api.NewHealth(fiberApp, db)
+	api.NewDocs(fiberApp)
+	api.NewLogin(fiberApp, authService)
+	fiberApp.Use("/api", api.Authenticate(authService))
+
+	api.NewAccount(fiberApp, authService, userService)
+	api.NewUser(fiberApp, userService)
+	api.NewAuditLog(fiberApp, service.NewAuditTrail(auditRepository))
+	api.NewDashboard(fiberApp, service.NewDashboard(dashboardRepository, inboundRepository, outboundRepository))
+	api.NewSupplier(fiberApp, service.NewSupplier(supplierRepository, transactions, auditService))
+	api.NewCustomer(fiberApp, service.NewCustomer(customerRepository, transactions, auditService))
+	api.NewProduct(fiberApp, service.NewProduct(productRepository, transactions, auditService))
+	api.NewWarehouse(fiberApp, service.NewWarehouse(warehouseRepository, transactions, auditService))
+	api.NewInbound(fiberApp, service.NewInboundService(
 		inboundRepository,
 		stockRepository,
 		productRepository,
 		warehouseRepository,
 		supplierRepository,
 		auditService,
-	)
-	outboundService := service.NewOutboundService(
+	))
+	api.NewOutbound(fiberApp, service.NewOutboundService(
 		outboundRepository,
 		stockRepository,
 		productRepository,
 		warehouseRepository,
 		customerRepository,
 		auditService,
-	)
-	stockService := service.NewStockService(stockRepository)
-	stockAdjustmentService := service.NewStockAdjustment(
+	))
+	api.NewStock(fiberApp, service.NewStockService(stockRepository))
+	api.NewStockAdjustment(fiberApp, service.NewStockAdjustment(
 		stockAdjustmentRepository,
 		auditService,
 		stockRepository,
 		productRepository,
 		warehouseRepository,
-	)
-	stockOpnameService := service.NewStockOpname(
+	))
+	api.NewStockOpname(fiberApp, service.NewStockOpname(
 		stockOpnameRepository,
 		stockAdjustmentRepository,
 		auditService,
 		stockRepository,
 		productRepository,
 		warehouseRepository,
-	)
-
-	api.NewAuth(fiberApp, authService, cnf.JWT.Secret)
-	api.NewDocs(fiberApp)
-	api.NewSupplier(fiberApp, supplierService, cnf.JWT.Secret)
-	api.NewCustomer(fiberApp, customerService, cnf.JWT.Secret)
-	api.NewProduct(fiberApp, productService, cnf.JWT.Secret)
-	api.NewWarehouse(fiberApp, warehouseService, cnf.JWT.Secret)
-	api.NewInbound(fiberApp, inboundService, cnf.JWT.Secret)
-	api.NewOutbound(fiberApp, outboundService, cnf.JWT.Secret)
-	api.NewStock(fiberApp, stockService)
-	api.NewStockAdjustment(fiberApp, stockAdjustmentService, cnf.JWT.Secret)
-	api.NewStockOpname(fiberApp, stockOpnameService, cnf.JWT.Secret)
+	))
+	api.NewReport(fiberApp, service.NewReport(stockRepository, productRepository, warehouseRepository, location))
 }

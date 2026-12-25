@@ -215,7 +215,7 @@ Error format:
 {
   "success": false,
   "message": "",
-  "errors": []
+  "errors": {}
 }
 ```
 
@@ -396,13 +396,8 @@ Avoid N+1 queries.
 
 Planned:
 
-* Authentication
-* Audit log
-* Stock adjustment
-* Stock opname
-* Dashboard
-* Barcode
-* PDF reports
+* Barcode scanning with the camera
+* Low stock notifications
 * Purchase order
 * Sales order
 

@@ -6,8 +6,8 @@ import (
 	"backend/internal/util"
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,162 +40,166 @@ func NewStockOpname(
 	}
 }
 
+// Create records a physical count and corrects every balance that differs from
+// it. The corrections are saved as a stock adjustment linked to the opname.
 func (s stockOpnameService) Create(ctx context.Context, auth domain.AuthUser, req dto.CreateStockOpnameRequest) (dto.StockOpnameData, error) {
-	if len(req.Items) == 0 {
-		return dto.StockOpnameData{}, errors.New("opname items is required")
-	}
-	if _, err := s.validateWarehouse(ctx, req.WarehouseID); err != nil {
-		return dto.StockOpnameData{}, err
-	}
-
-	tx, err := s.stockRepo.BeginTx(ctx)
+	number, err := requireText(req.OpnameNo, "Nomor opname")
 	if err != nil {
 		return dto.StockOpnameData{}, err
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-
-	now := time.Now()
-	opnameID := uuid.NewString()
-	opname := domain.StockOpname{
-		OpnamePK:    opnameID,
-		OpnameNo:    req.OpnameNo,
-		WarehouseID: req.WarehouseID,
-		Status:      "RECONCILED",
-		Note:        req.Note,
-		CreatedBy:   nullableString(auth.UserID),
-		CreatedAt:   sql.NullTime{Valid: true, Time: now},
-		UpdatedAt:   sql.NullTime{Valid: true, Time: now},
+	warehouse, err := findWarehouse(ctx, s.warehouseRepo, req.WarehouseID)
+	if err != nil {
+		return dto.StockOpnameData{}, err
 	}
-	if err := s.opnameRepo.CreateHeader(ctx, tx, opname); err != nil {
+	products, err := s.findCountedProducts(ctx, req.Items)
+	if err != nil {
 		return dto.StockOpnameData{}, err
 	}
 
-	adjustmentID := uuid.NewString()
-	adjustmentCreated := false
-	items := make([]dto.StockOpnameItemData, 0, len(req.Items))
-
-	for _, reqItem := range req.Items {
-		if reqItem.CountedPcs < 0 {
-			return dto.StockOpnameData{}, errors.New("counted pcs cannot be negative")
+	now := sql.NullTime{Valid: true, Time: time.Now()}
+	opname := domain.StockOpname{
+		OpnamePK:       uuid.NewString(),
+		OpnameNo:       number,
+		WarehouseID:    warehouse.WarehousePK,
+		WarehouseName:  warehouse.WarehouseName,
+		Status:         domain.OpnameStatusReconciled,
+		Note:           req.Note,
+		CreatedBy:      nullableString(auth.UserID),
+		CreatedByName:  nullableString(auth.Name),
+		CreatedByEmail: nullableString(auth.Email),
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	var items []domain.StockOpnameItem
+	err = inTransaction(ctx, s.stockRepo, func(tx domain.Transaction) error {
+		if err := s.opnameRepo.CreateHeader(ctx, tx, opname); err != nil {
+			return err
 		}
-		product, err := s.productRepo.GetByID(ctx, reqItem.ProductID)
+		var err error
+		items, err = s.compareWithSystem(ctx, tx, opname, products, req.Items)
 		if err != nil {
-			return dto.StockOpnameData{}, err
+			return err
 		}
-		if product.ProductPK == "" {
-			return dto.StockOpnameData{}, fmt.Errorf("%w: product not found", util.ErrNotFound)
+		if err := s.correctDifferences(ctx, tx, auth, opname, products, items); err != nil {
+			return err
 		}
+		for _, item := range items {
+			if err := s.opnameRepo.CreateItem(ctx, tx, item); err != nil {
+				return err
+			}
+		}
+		return s.auditService.Log(ctx, tx, auth, domain.AuditStock, "stock_opname", opname.OpnamePK, "Membuat stok opname "+opname.OpnameNo)
+	})
+	if err != nil {
+		return dto.StockOpnameData{}, err
+	}
+	return mapStockOpname(opname, items), nil
+}
 
-		systemPCS, err := s.stockRepo.GetBalanceForUpdate(ctx, tx, reqItem.ProductID, req.WarehouseID)
+func (s stockOpnameService) findCountedProducts(ctx context.Context, items []dto.CreateStockOpnameItemRequest) (map[string]domain.Product, error) {
+	if len(items) == 0 {
+		return nil, util.Invalid("Stok opname harus memiliki minimal satu item")
+	}
+	productIDs := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.CountedPcs < 0 {
+			return nil, util.Invalid("Hasil hitung tidak boleh negatif")
+		}
+		if slices.Contains(productIDs, item.ProductID) {
+			return nil, util.Invalid("Setiap produk hanya boleh dihitung satu kali dalam satu opname")
+		}
+		productIDs = append(productIDs, item.ProductID)
+	}
+	return findProducts(ctx, s.productRepo, productIDs)
+}
+
+// compareWithSystem locks the balance of every counted product and records how
+// far the count is from it. The result is sorted by product, the same lock
+// order applyStockChanges uses.
+func (s stockOpnameService) compareWithSystem(ctx context.Context, tx domain.Transaction, opname domain.StockOpname, products map[string]domain.Product, counts []dto.CreateStockOpnameItemRequest) ([]domain.StockOpnameItem, error) {
+	sorted := slices.SortedFunc(slices.Values(counts), func(a, b dto.CreateStockOpnameItemRequest) int {
+		return strings.Compare(a.ProductID, b.ProductID)
+	})
+	items := make([]domain.StockOpnameItem, 0, len(sorted))
+	for _, count := range sorted {
+		systemPcs, err := s.stockRepo.GetBalanceForUpdate(ctx, tx, count.ProductID, opname.WarehouseID)
 		if err != nil {
-			return dto.StockOpnameData{}, err
+			return nil, err
 		}
-		differencePCS := reqItem.CountedPcs - systemPCS
-
-		if differencePCS != 0 && !adjustmentCreated {
-			if err := s.adjustmentRepo.CreateHeader(ctx, tx, domain.StockAdjustment{
-				AdjustmentPK: adjustmentID,
-				AdjustmentNo: req.OpnameNo + "-ADJ",
-				WarehouseID:  req.WarehouseID,
-				Note:         "Generated from stock opname " + req.OpnameNo,
-				CreatedBy:    nullableString(auth.UserID),
-				CreatedAt:    sql.NullTime{Valid: true, Time: now},
-				UpdatedAt:    sql.NullTime{Valid: true, Time: now},
-			}); err != nil {
-				return dto.StockOpnameData{}, err
-			}
-			adjustmentCreated = true
-		}
-
-		adjustmentRef := sql.NullString{}
-		if differencePCS != 0 {
-			newBalance := reqItem.CountedPcs
-			adjustmentRef = nullableString(adjustmentID)
-			if err := s.adjustmentRepo.CreateItem(ctx, tx, domain.StockAdjustmentItem{
-				AdjustmentItemPK: uuid.NewString(),
-				AdjustmentID:     adjustmentID,
-				ProductID:        reqItem.ProductID,
-				QtyPcs:           differencePCS,
-				BalanceAfterPcs:  newBalance,
-				CreatedAt:        sql.NullTime{Valid: true, Time: now},
-			}); err != nil {
-				return dto.StockOpnameData{}, err
-			}
-			if err := s.stockRepo.UpsertBalance(ctx, tx, domain.Stock{
-				ProductID:   reqItem.ProductID,
-				WarehouseID: req.WarehouseID,
-				TotalPcs:    newBalance,
-			}); err != nil {
-				return dto.StockOpnameData{}, err
-			}
-			if err := s.stockRepo.CreateMutation(ctx, tx, domain.StockMutation{
-				MutationPK:      uuid.NewString(),
-				MutationSource:  domain.MutationStockAdjustment,
-				ReferenceID:     adjustmentID,
-				ReferenceNo:     req.OpnameNo + "-ADJ",
-				WarehouseID:     req.WarehouseID,
-				ProductID:       reqItem.ProductID,
-				QtyPcs:          differencePCS,
-				BalanceAfterPcs: newBalance,
-				CreatedAt:       sql.NullTime{Valid: true, Time: now},
-			}); err != nil {
-				return dto.StockOpnameData{}, err
-			}
-		}
-
-		if err := s.opnameRepo.CreateItem(ctx, tx, domain.StockOpnameItem{
+		product := products[count.ProductID]
+		items = append(items, domain.StockOpnameItem{
 			OpnameItemPK:  uuid.NewString(),
-			OpnameID:      opnameID,
-			ProductID:     reqItem.ProductID,
-			SystemPcs:     systemPCS,
-			CountedPcs:    reqItem.CountedPcs,
-			DifferencePcs: differencePCS,
-			AdjustmentID:  adjustmentRef,
-			CreatedAt:     sql.NullTime{Valid: true, Time: now},
-		}); err != nil {
-			return dto.StockOpnameData{}, err
-		}
-
-		items = append(items, dto.StockOpnameItemData{
-			ProductID:     reqItem.ProductID,
-			SystemPcs:     systemPCS,
-			CountedPcs:    reqItem.CountedPcs,
-			DifferencePcs: differencePCS,
+			OpnameID:      opname.OpnamePK,
+			ProductID:     product.ProductPK,
+			ProductSKU:    product.SKU,
+			ProductName:   product.ProductName,
+			SystemPcs:     systemPcs,
+			CountedPcs:    count.CountedPcs,
+			DifferencePcs: count.CountedPcs - systemPcs,
+			CreatedAt:     opname.CreatedAt,
 		})
 	}
+	return items, nil
+}
 
-	if err := s.auditService.Log(ctx, tx, auth, domain.AuditStock, "stock_opname", opnameID, "created stock opname reconciliation"); err != nil {
-		return dto.StockOpnameData{}, err
+// correctDifferences sets the balance of every differing item to its count and
+// links the item to the generated adjustment. It does nothing if all match.
+func (s stockOpnameService) correctDifferences(ctx context.Context, tx domain.Transaction, auth domain.AuthUser, opname domain.StockOpname, products map[string]domain.Product, items []domain.StockOpnameItem) error {
+	var changes []stockChange
+	for _, item := range items {
+		if item.DifferencePcs == 0 {
+			continue
+		}
+		changes = append(changes, stockChange{
+			ProductID:    item.ProductID,
+			ProductLabel: productLabel(item.ProductSKU, item.ProductName),
+			DeltaPcs:     item.DifferencePcs,
+		})
 	}
-	if adjustmentCreated {
-		if err := s.auditService.Log(ctx, tx, auth, domain.AuditStock, "stock_adjustment", adjustmentID, "generated adjustment from stock opname"); err != nil {
-			return dto.StockOpnameData{}, err
+	if len(changes) == 0 {
+		return nil
+	}
+
+	adjustment := domain.StockAdjustment{
+		AdjustmentPK: uuid.NewString(),
+		AdjustmentNo: opname.OpnameNo + "-ADJ",
+		WarehouseID:  opname.WarehouseID,
+		Note:         "Dibuat otomatis dari stok opname " + opname.OpnameNo,
+		CreatedBy:    opname.CreatedBy,
+		CreatedAt:    opname.CreatedAt,
+		UpdatedAt:    opname.UpdatedAt,
+	}
+	if err := s.adjustmentRepo.CreateHeader(ctx, tx, adjustment); err != nil {
+		return err
+	}
+	balances, err := applyStockChanges(ctx, tx, s.stockRepo, stockDocument{
+		Source:      domain.MutationStockOpname,
+		ID:          opname.OpnamePK,
+		Number:      opname.OpnameNo,
+		WarehouseID: opname.WarehouseID,
+		At:          opname.CreatedAt.Time,
+	}, changes)
+	if err != nil {
+		return err
+	}
+	for index, change := range changes {
+		item := newAdjustmentItem(adjustment, products[change.ProductID], change.DeltaPcs, balances[index])
+		if err := s.adjustmentRepo.CreateItem(ctx, tx, item); err != nil {
+			return err
 		}
 	}
-
-	if err := tx.Commit(); err != nil {
-		return dto.StockOpnameData{}, err
+	for index := range items {
+		if items[index].DifferencePcs != 0 {
+			items[index].AdjustmentID = nullableString(adjustment.AdjustmentPK)
+		}
 	}
-	committed = true
-
-	return dto.StockOpnameData{
-		OpnameID:    opnameID,
-		OpnameNo:    req.OpnameNo,
-		WarehouseID: req.WarehouseID,
-		Status:      opname.Status,
-		Note:        req.Note,
-		CreatedBy:   auth.UserID,
-		CreatedAt:   opname.CreatedAt,
-		Items:       items,
-	}, nil
+	return s.auditService.Log(ctx, tx, auth, domain.AuditStock, "stock_adjustment", adjustment.AdjustmentPK, "Membuat penyesuaian "+adjustment.AdjustmentNo+" dari stok opname")
 }
 
 func (s stockOpnameService) Index(ctx context.Context, filter dto.HistoryFilter) (dto.PaginatedResponse[dto.StockOpnameData], error) {
+	if err := validateDateRange(filter.StartDate, filter.EndDate); err != nil {
+		return dto.PaginatedResponse[dto.StockOpnameData]{}, err
+	}
 	opnames, total, err := s.opnameRepo.GetAll(ctx, filter)
 	if err != nil {
 		return dto.PaginatedResponse[dto.StockOpnameData]{}, err
@@ -209,32 +213,18 @@ func (s stockOpnameService) Index(ctx context.Context, filter dto.HistoryFilter)
 }
 
 func (s stockOpnameService) Show(ctx context.Context, id string) (dto.StockOpnameData, error) {
-	if id == "" {
-		return dto.StockOpnameData{}, errors.New("opname id is required")
-	}
 	opname, err := s.opnameRepo.GetByID(ctx, id)
 	if err != nil {
 		return dto.StockOpnameData{}, err
 	}
 	if opname.OpnamePK == "" {
-		return dto.StockOpnameData{}, util.ErrNotFound
+		return dto.StockOpnameData{}, util.NotFound("Stok opname tidak ditemukan")
 	}
 	items, err := s.opnameRepo.GetItemsByOpnameID(ctx, id)
 	if err != nil {
 		return dto.StockOpnameData{}, err
 	}
 	return mapStockOpname(opname, items), nil
-}
-
-func (s stockOpnameService) validateWarehouse(ctx context.Context, warehouseID string) (domain.Warehouse, error) {
-	warehouse, err := s.warehouseRepo.GetByID(ctx, warehouseID)
-	if err != nil {
-		return domain.Warehouse{}, err
-	}
-	if warehouse.WarehousePK == "" {
-		return domain.Warehouse{}, fmt.Errorf("%w: warehouse not found", util.ErrNotFound)
-	}
-	return warehouse, nil
 }
 
 func mapStockOpname(opname domain.StockOpname, items []domain.StockOpnameItem) dto.StockOpnameData {
@@ -261,7 +251,7 @@ func mapStockOpname(opname domain.StockOpname, items []domain.StockOpnameItem) d
 		CreatedBy:      opname.CreatedBy.String,
 		CreatedByName:  opname.CreatedByName.String,
 		CreatedByEmail: opname.CreatedByEmail.String,
-		CreatedAt:      opname.CreatedAt,
+		CreatedAt:      dto.Timestamp(opname.CreatedAt),
 		Items:          itemData,
 	}
 }

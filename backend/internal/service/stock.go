@@ -16,19 +16,25 @@ func NewStockService(repo domain.StockRepository) domain.StockService {
 	return &stockService{repo: repo}
 }
 
-func (s stockService) Global(ctx context.Context) ([]dto.StockData, error) {
-	return s.repo.GetGlobalStock(ctx)
+func (s stockService) Index(ctx context.Context, filter dto.StockFilter) ([]dto.StockData, dto.PaginationMeta, error) {
+	items, total, err := s.repo.GetStock(ctx, filter)
+	if err != nil {
+		return nil, dto.PaginationMeta{}, err
+	}
+	return withStockStatus(items), dto.PaginationMeta{Page: filter.Page, Limit: filter.Limit, Total: total}, nil
 }
 
-func (s stockService) ByWarehouse(ctx context.Context, warehouseID string) ([]dto.StockData, error) {
-	return s.repo.GetStockByWarehouse(ctx, warehouseID)
-}
-
-func (s stockService) ByProduct(ctx context.Context, productID string) ([]dto.StockData, error) {
-	return s.repo.GetStockByProduct(ctx, productID)
+func withStockStatus(items []dto.StockData) []dto.StockData {
+	for index := range items {
+		items[index].StockStatus = stockStatus(items[index].TotalPcs, items[index].MinStockPcs)
+	}
+	return items
 }
 
 func (s stockService) Mutations(ctx context.Context, filter dto.StockMutationFilter) (dto.PaginatedResponse[dto.StockMutationData], error) {
+	if err := validateDateRange(filter.StartDate, filter.EndDate); err != nil {
+		return dto.PaginatedResponse[dto.StockMutationData]{}, err
+	}
 	filter = normalizeStockMutationFilter(filter)
 	items, total, err := s.repo.GetMutation(ctx, filter)
 	if err != nil {

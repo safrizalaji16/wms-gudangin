@@ -14,17 +14,11 @@ type stockOpnameRepository struct {
 }
 
 func NewStockOpname(con *sql.DB) domain.StockOpnameRepository {
-	return &stockOpnameRepository{db: goqu.New("default", con)}
+	return &stockOpnameRepository{db: goqu.New(goquDialect, con)}
 }
 
 func (r stockOpnameRepository) CreateHeader(ctx context.Context, tx domain.Transaction, opname domain.StockOpname) error {
-	sqlTx, err := sqlTransaction(tx)
-	if err != nil {
-		return err
-	}
-
-	_, err = sqlTx.ExecContext(
-		ctx,
+	_, err := execInTransaction(ctx, tx,
 		`INSERT INTO stock_opnames
 		 (opname_pk, opname_no, warehouse_id, status, note, created_by, created_at, updated_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -41,13 +35,7 @@ func (r stockOpnameRepository) CreateHeader(ctx context.Context, tx domain.Trans
 }
 
 func (r stockOpnameRepository) CreateItem(ctx context.Context, tx domain.Transaction, item domain.StockOpnameItem) error {
-	sqlTx, err := sqlTransaction(tx)
-	if err != nil {
-		return err
-	}
-
-	_, err = sqlTx.ExecContext(
-		ctx,
+	_, err := execInTransaction(ctx, tx,
 		`INSERT INTO stock_opname_items
 		 (opname_item_pk, opname_id, product_id, system_pcs, counted_pcs, difference_pcs, adjustment_id, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -65,32 +53,25 @@ func (r stockOpnameRepository) CreateItem(ctx context.Context, tx domain.Transac
 
 func (r stockOpnameRepository) GetAll(ctx context.Context, filter dto.HistoryFilter) ([]domain.StockOpname, int, error) {
 	dataset := stockOpnameDataset(r.db.From(goqu.T("stock_opnames").As("a"))).
-		Order(goqu.I("a.created_at").Desc())
-	countDataset := r.db.From(goqu.T("stock_opnames").As("a"))
+		Where(historyConditions(filter, "a.opname_no")...)
 
-	dataset, countDataset = applyHistoryFilter(dataset, countDataset, filter)
-
-	var total int
-	_, err := countDataset.Select(goqu.COUNT("*")).Executor().ScanValContext(ctx, &total)
+	total, err := countRows(ctx, dataset)
 	if err != nil {
 		return nil, 0, err
 	}
 
-	if filter.Page > 0 && filter.Limit > 0 {
-		offset := uint((filter.Page - 1) * filter.Limit)
-		dataset = dataset.Limit(uint(filter.Limit)).Offset(offset)
-	}
-
 	var result []domain.StockOpname
-	err = dataset.ScanStructsContext(ctx, &result)
-	return result, total, err
+	err = paginate(dataset, filter.Page, filter.Limit).
+		Order(goqu.I("a.created_at").Desc(), goqu.I("a.opname_pk").Asc()).
+		ScanStructsContext(ctx, &result)
+	return result, total, translateError(err)
 }
 
 func (r stockOpnameRepository) GetByID(ctx context.Context, id string) (result domain.StockOpname, err error) {
 	dataset := stockOpnameDataset(r.db.From(goqu.T("stock_opnames").As("a"))).
 		Where(goqu.I("a.opname_pk").Eq(id))
 	_, err = dataset.ScanStructContext(ctx, &result)
-	return
+	return result, translateError(err)
 }
 
 func (r stockOpnameRepository) GetItemsByOpnameID(ctx context.Context, opnameID string) (result []domain.StockOpnameItem, err error) {
@@ -109,8 +90,8 @@ func (r stockOpnameRepository) GetItemsByOpnameID(ctx context.Context, opnameID 
 			goqu.I("i.adjustment_id"),
 			goqu.I("i.created_at"),
 		)
-	err = dataset.ScanStructsContext(ctx, &result)
-	return
+	err = dataset.Order(goqu.I("p.product_name").Asc()).ScanStructsContext(ctx, &result)
+	return result, translateError(err)
 }
 
 func stockOpnameDataset(dataset *goqu.SelectDataset) *goqu.SelectDataset {
@@ -123,7 +104,7 @@ func stockOpnameDataset(dataset *goqu.SelectDataset) *goqu.SelectDataset {
 			goqu.I("a.warehouse_id"),
 			goqu.I("w.whs_name").As("warehouse_name"),
 			goqu.I("a.status"),
-			goqu.I("a.note"),
+			textOrEmpty("a.note").As("note"),
 			goqu.I("a.created_by"),
 			goqu.I("u.name").As("created_by_name"),
 			goqu.I("u.email").As("created_by_email"),

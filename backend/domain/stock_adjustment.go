@@ -6,8 +6,6 @@ import (
 	"database/sql"
 )
 
-const MutationStockAdjustment = "stock_adjustment"
-
 type StockAdjustment struct {
 	AdjustmentPK   string         `db:"adjustment_pk"`
 	AdjustmentNo   string         `db:"adjustment_no"`

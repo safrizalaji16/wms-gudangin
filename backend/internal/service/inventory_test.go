@@ -6,6 +6,7 @@ import (
 	"backend/internal/util"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -29,6 +30,15 @@ type fakeStockRepository struct {
 	mutationRows   []dto.StockMutationData
 	mutationTotal  int
 	mutationFilter dto.StockMutationFilter
+	stockRows      []dto.StockData
+	stockFilter    dto.StockFilter
+	lockedKeys     []string
+}
+
+type fakeTransactionManager struct{ tx fakeTx }
+
+func (m *fakeTransactionManager) BeginTx(context.Context) (domain.Transaction, error) {
+	return &m.tx, nil
 }
 
 func (r *fakeStockRepository) BeginTx(ctx context.Context) (domain.Transaction, error) {
@@ -43,10 +53,7 @@ func (r *fakeStockRepository) BeginTx(ctx context.Context) (domain.Transaction, 
 }
 
 func (r *fakeStockRepository) GetBalanceForUpdate(_ context.Context, _ domain.Transaction, productID, warehouseID string) (int, error) {
-	return r.balances[productID+"|"+warehouseID], nil
-}
-
-func (r *fakeStockRepository) GetBalance(_ context.Context, productID, warehouseID string) (int, error) {
+	r.lockedKeys = append(r.lockedKeys, productID+"|"+warehouseID)
 	return r.balances[productID+"|"+warehouseID], nil
 }
 
@@ -64,16 +71,9 @@ func (r *fakeStockRepository) CreateMutation(_ context.Context, _ domain.Transac
 	return nil
 }
 
-func (r *fakeStockRepository) GetGlobalStock(_ context.Context) ([]dto.StockData, error) {
-	return nil, nil
-}
-
-func (r *fakeStockRepository) GetStockByWarehouse(_ context.Context, _ string) ([]dto.StockData, error) {
-	return nil, nil
-}
-
-func (r *fakeStockRepository) GetStockByProduct(_ context.Context, _ string) ([]dto.StockData, error) {
-	return nil, nil
+func (r *fakeStockRepository) GetStock(_ context.Context, filter dto.StockFilter) ([]dto.StockData, int, error) {
+	r.stockFilter = filter
+	return r.stockRows, len(r.stockRows), nil
 }
 
 func (r *fakeStockRepository) GetMutation(_ context.Context, filter dto.StockMutationFilter) ([]dto.StockMutationData, int, error) {
@@ -89,6 +89,15 @@ func (r fakeProductRepository) GetAll(_ context.Context, _ dto.ListRequest) ([]d
 func (r fakeProductRepository) GetByID(_ context.Context, id string) (domain.Product, error) {
 	return r.products[id], nil
 }
+func (r fakeProductRepository) GetByIDs(_ context.Context, ids []string) ([]domain.Product, error) {
+	var result []domain.Product
+	for _, product := range r.products {
+		if slices.Contains(ids, product.ProductPK) {
+			result = append(result, product)
+		}
+	}
+	return result, nil
+}
 func (r fakeProductRepository) GetBySKU(_ context.Context, sku string) (domain.Product, error) {
 	for _, product := range r.products {
 		if product.SKU == sku {
@@ -97,11 +106,15 @@ func (r fakeProductRepository) GetBySKU(_ context.Context, sku string) (domain.P
 	}
 	return domain.Product{}, nil
 }
-func (r fakeProductRepository) Create(_ context.Context, p *domain.Product) (domain.Product, error) {
-	return *p, nil
+func (r fakeProductRepository) Create(_ context.Context, _ domain.Transaction, _ *domain.Product) error {
+	return nil
 }
-func (r fakeProductRepository) Update(_ context.Context, _ *domain.Product) error { return nil }
-func (r fakeProductRepository) Delete(_ context.Context, _ string) error          { return nil }
+func (r fakeProductRepository) Update(_ context.Context, _ domain.Transaction, _ *domain.Product) error {
+	return nil
+}
+func (r fakeProductRepository) Delete(_ context.Context, _ domain.Transaction, _ string) error {
+	return nil
+}
 
 type fakeWarehouseRepository struct{ warehouses map[string]domain.Warehouse }
 
@@ -111,11 +124,15 @@ func (r fakeWarehouseRepository) GetAll(_ context.Context, _ dto.ListRequest) ([
 func (r fakeWarehouseRepository) GetByID(_ context.Context, id string) (domain.Warehouse, error) {
 	return r.warehouses[id], nil
 }
-func (r fakeWarehouseRepository) Create(_ context.Context, w *domain.Warehouse) (domain.Warehouse, error) {
-	return *w, nil
+func (r fakeWarehouseRepository) Create(_ context.Context, _ domain.Transaction, _ *domain.Warehouse) error {
+	return nil
 }
-func (r fakeWarehouseRepository) Update(_ context.Context, _ *domain.Warehouse) error { return nil }
-func (r fakeWarehouseRepository) Delete(_ context.Context, _ string) error            { return nil }
+func (r fakeWarehouseRepository) Update(_ context.Context, _ domain.Transaction, _ *domain.Warehouse) error {
+	return nil
+}
+func (r fakeWarehouseRepository) Delete(_ context.Context, _ domain.Transaction, _ string) error {
+	return nil
+}
 
 type fakeSupplierRepository struct{ suppliers map[string]domain.Supplier }
 
@@ -125,11 +142,15 @@ func (r fakeSupplierRepository) GetAll(_ context.Context, _ dto.ListRequest) ([]
 func (r fakeSupplierRepository) GetByID(_ context.Context, id string) (domain.Supplier, error) {
 	return r.suppliers[id], nil
 }
-func (r fakeSupplierRepository) Create(_ context.Context, s *domain.Supplier) (domain.Supplier, error) {
-	return *s, nil
+func (r fakeSupplierRepository) Create(_ context.Context, _ domain.Transaction, _ *domain.Supplier) error {
+	return nil
 }
-func (r fakeSupplierRepository) Update(_ context.Context, _ *domain.Supplier) error { return nil }
-func (r fakeSupplierRepository) Delete(_ context.Context, _ string) error           { return nil }
+func (r fakeSupplierRepository) Update(_ context.Context, _ domain.Transaction, _ *domain.Supplier) error {
+	return nil
+}
+func (r fakeSupplierRepository) Delete(_ context.Context, _ domain.Transaction, _ string) error {
+	return nil
+}
 
 type fakeCustomerRepository struct{ customers map[string]domain.Customer }
 
@@ -139,11 +160,15 @@ func (r fakeCustomerRepository) GetAll(_ context.Context, _ dto.ListRequest) ([]
 func (r fakeCustomerRepository) GetByID(_ context.Context, id string) (domain.Customer, error) {
 	return r.customers[id], nil
 }
-func (r fakeCustomerRepository) Create(_ context.Context, c *domain.Customer) (domain.Customer, error) {
-	return *c, nil
+func (r fakeCustomerRepository) Create(_ context.Context, _ domain.Transaction, _ *domain.Customer) error {
+	return nil
 }
-func (r fakeCustomerRepository) Update(_ context.Context, _ *domain.Customer) error { return nil }
-func (r fakeCustomerRepository) Delete(_ context.Context, _ string) error           { return nil }
+func (r fakeCustomerRepository) Update(_ context.Context, _ domain.Transaction, _ *domain.Customer) error {
+	return nil
+}
+func (r fakeCustomerRepository) Delete(_ context.Context, _ domain.Transaction, _ string) error {
+	return nil
+}
 
 // fakeInboundRepository -------------------------------------------------------
 
@@ -155,10 +180,7 @@ type fakeInboundRepository struct {
 	updatedHeaders []domain.InboundHeader
 }
 
-func (r *fakeInboundRepository) GetAllHeader(_ context.Context) ([]domain.InboundHeader, error) {
-	return nil, nil
-}
-func (r *fakeInboundRepository) GetPaginatedHeader(_ context.Context, filter dto.ListRequest) ([]domain.InboundHeader, int, error) {
+func (r *fakeInboundRepository) GetPaginatedHeader(_ context.Context, _ dto.TransactionFilter) ([]domain.InboundHeader, int, error) {
 	return r.headers, len(r.headers), nil
 }
 func (r *fakeInboundRepository) GetHeaderByID(_ context.Context, id string) (domain.InboundHeader, error) {
@@ -175,7 +197,6 @@ func (r *fakeInboundRepository) UpdateHeaderStatus(_ context.Context, _ domain.T
 	r.updatedHeaders = append(r.updatedHeaders, *header)
 	return nil
 }
-func (r *fakeInboundRepository) DeleteHeader(_ context.Context, _ string) error { return nil }
 func (r *fakeInboundRepository) GetDetailsByHeaderID(_ context.Context, headerID string) ([]domain.InboundDetail, error) {
 	if r.detailsByRefID != nil {
 		return r.detailsByRefID[headerID], nil
@@ -196,7 +217,6 @@ func (r *fakeInboundRepository) CreateDetail(_ context.Context, _ domain.Transac
 	r.details = append(r.details, *detail)
 	return nil
 }
-func (r *fakeInboundRepository) DeleteDetail(_ context.Context, _ string) error { return nil }
 
 // fakeOutboundRepository ------------------------------------------------------
 
@@ -208,10 +228,7 @@ type fakeOutboundRepository struct {
 	updatedHeaders []domain.OutboundHeader
 }
 
-func (r *fakeOutboundRepository) GetAllHeader(_ context.Context) ([]domain.OutboundHeader, error) {
-	return nil, nil
-}
-func (r *fakeOutboundRepository) GetPaginatedHeader(_ context.Context, filter dto.ListRequest) ([]domain.OutboundHeader, int, error) {
+func (r *fakeOutboundRepository) GetPaginatedHeader(_ context.Context, _ dto.TransactionFilter) ([]domain.OutboundHeader, int, error) {
 	return r.headers, len(r.headers), nil
 }
 func (r *fakeOutboundRepository) GetHeaderByID(_ context.Context, id string) (domain.OutboundHeader, error) {
@@ -228,7 +245,6 @@ func (r *fakeOutboundRepository) UpdateHeaderStatus(_ context.Context, _ domain.
 	r.updatedHeaders = append(r.updatedHeaders, *header)
 	return nil
 }
-func (r *fakeOutboundRepository) DeleteHeader(_ context.Context, _ string) error { return nil }
 func (r *fakeOutboundRepository) GetDetailsByHeaderID(_ context.Context, headerID string) ([]domain.OutboundDetail, error) {
 	if r.detailsByRefID != nil {
 		return r.detailsByRefID[headerID], nil
@@ -249,7 +265,6 @@ func (r *fakeOutboundRepository) CreateDetail(_ context.Context, _ domain.Transa
 	r.details = append(r.details, *detail)
 	return nil
 }
-func (r *fakeOutboundRepository) DeleteDetail(_ context.Context, _ string) error { return nil }
 
 // noopAuditService ------------------------------------------------------------
 
@@ -312,7 +327,7 @@ func TestCalculateTotalPCS(t *testing.T) {
 	}
 }
 
-func TestInboundIndexPaginatedBatchesDetails(t *testing.T) {
+func TestInboundIndexBatchesDetails(t *testing.T) {
 	inboundRepo := &fakeInboundRepository{
 		headers: []domain.InboundHeader{
 			{TrxInPK: "in-1", TrxInNo: "IN-001"},
@@ -328,9 +343,9 @@ func TestInboundIndexPaginatedBatchesDetails(t *testing.T) {
 		map[string]domain.Warehouse{"warehouse-1": testWarehouse},
 		map[string]domain.Supplier{"supplier-1": testSupplier}, nil)
 
-	res, err := svc.IndexPaginated(context.Background(), dto.ListRequest{Page: 1, Limit: 2})
+	res, err := svc.Index(context.Background(), dto.TransactionFilter{ListRequest: dto.ListRequest{Page: 1, Limit: 2}})
 	if err != nil {
-		t.Fatalf("IndexPaginated returned error: %v", err)
+		t.Fatalf("Index returned error: %v", err)
 	}
 	if res.Total != 2 || res.Page != 1 || res.Limit != 2 || res.TotalPages != 1 {
 		t.Fatalf("unexpected pagination payload: %+v", res)
@@ -340,7 +355,7 @@ func TestInboundIndexPaginatedBatchesDetails(t *testing.T) {
 	}
 }
 
-func TestOutboundIndexPaginatedBatchesDetails(t *testing.T) {
+func TestOutboundIndexBatchesDetails(t *testing.T) {
 	outboundRepo := &fakeOutboundRepository{
 		headers: []domain.OutboundHeader{
 			{TrxOutPK: "out-1", TrxOutNo: "OUT-001"},
@@ -356,9 +371,9 @@ func TestOutboundIndexPaginatedBatchesDetails(t *testing.T) {
 		map[string]domain.Warehouse{"warehouse-1": testWarehouse},
 		map[string]domain.Customer{"customer-1": testCustomer}, nil)
 
-	res, err := svc.IndexPaginated(context.Background(), dto.ListRequest{Page: 1, Limit: 2})
+	res, err := svc.Index(context.Background(), dto.TransactionFilter{ListRequest: dto.ListRequest{Page: 1, Limit: 2}})
 	if err != nil {
-		t.Fatalf("IndexPaginated returned error: %v", err)
+		t.Fatalf("Index returned error: %v", err)
 	}
 	if res.Total != 2 || res.Page != 1 || res.Limit != 2 || res.TotalPages != 1 {
 		t.Fatalf("unexpected pagination payload: %+v", res)
@@ -378,7 +393,7 @@ func TestInboundCreateSuccessCreatesStockAndMutation(t *testing.T) {
 		map[string]domain.Warehouse{"warehouse-1": testWarehouse},
 		map[string]domain.Supplier{"supplier-1": testSupplier}, nil)
 
-	err := svc.Create(context.Background(), domain.AuthUser{}, dto.CreateInboundRequest{
+	_, err := svc.Create(context.Background(), domain.AuthUser{}, dto.CreateInboundRequest{
 		TrxInNo: "IN-001", WhsID: "warehouse-1", TrxInDate: "2026-06-22",
 		TrxInSupplID: "supplier-1",
 		Details:      []dto.CreateInboundDetailRequest{{TrxInDProductID: "product-1", TrxInDQtyDus: 2, TrxInDQtyPcs: 5}},
@@ -407,7 +422,7 @@ func TestInboundCreateRollsBackWhenMutationFails(t *testing.T) {
 		map[string]domain.Warehouse{"warehouse-1": testWarehouse},
 		map[string]domain.Supplier{"supplier-1": testSupplier}, nil)
 
-	err := svc.Create(context.Background(), domain.AuthUser{}, dto.CreateInboundRequest{
+	_, err := svc.Create(context.Background(), domain.AuthUser{}, dto.CreateInboundRequest{
 		TrxInNo: "IN-001", WhsID: "warehouse-1", TrxInDate: "2026-06-22",
 		TrxInSupplID: "supplier-1",
 		Details:      []dto.CreateInboundDetailRequest{{TrxInDProductID: "product-1", TrxInDQtyDus: 1}},
@@ -430,7 +445,7 @@ func TestOutboundCreateSuccessDecreasesStockAndCreatesMutation(t *testing.T) {
 		map[string]domain.Warehouse{"warehouse-1": testWarehouse},
 		map[string]domain.Customer{"customer-1": testCustomer}, nil)
 
-	err := svc.Create(context.Background(), domain.AuthUser{}, dto.CreateOutboundRequest{
+	_, err := svc.Create(context.Background(), domain.AuthUser{}, dto.CreateOutboundRequest{
 		TrxOutNo: "OUT-001", WhsID: "warehouse-1", TrxOutDate: "2026-06-22",
 		TrxOutSupplID: "customer-1",
 		Details:       []dto.CreateOutboundDetailRequest{{TrxOutDProductID: "product-1", TrxOutDQtyDus: 2, TrxOutDQtyPcs: 5}},
@@ -456,7 +471,7 @@ func TestOutboundCreateRejectsInsufficientStockAndRollsBack(t *testing.T) {
 		map[string]domain.Warehouse{"warehouse-1": testWarehouse},
 		map[string]domain.Customer{"customer-1": testCustomer}, nil)
 
-	err := svc.Create(context.Background(), domain.AuthUser{}, dto.CreateOutboundRequest{
+	_, err := svc.Create(context.Background(), domain.AuthUser{}, dto.CreateOutboundRequest{
 		TrxOutNo: "OUT-001", WhsID: "warehouse-1", TrxOutDate: "2026-06-22",
 		TrxOutSupplID: "customer-1",
 		Details:       []dto.CreateOutboundDetailRequest{{TrxOutDProductID: "product-1", TrxOutDQtyDus: 2, TrxOutDQtyPcs: 5}},
@@ -552,7 +567,7 @@ func TestInboundCancelPreventsNegativeStock(t *testing.T) {
 		map[string]domain.Supplier{}, nil)
 
 	err := svc.Cancel(context.Background(), domain.AuthUser{},
-		dto.CancelTransactionRequest{ID: "trx-1"})
+		dto.CancelTransactionRequest{ID: "trx-1", Reason: "salah input"})
 	if !errors.Is(err, util.ErrConflict) {
 		t.Fatalf("expected conflict on negative stock, got %v", err)
 	}
@@ -578,7 +593,7 @@ func TestInboundCancelRollsBackWhenAuditFails(t *testing.T) {
 		map[string]domain.Supplier{}, auditSvc)
 
 	err := svc.Cancel(context.Background(), domain.AuthUser{UserID: "u1"},
-		dto.CancelTransactionRequest{ID: "trx-1"})
+		dto.CancelTransactionRequest{ID: "trx-1", Reason: "salah input"})
 	if err == nil {
 		t.Fatal("expected audit failure")
 	}
@@ -668,7 +683,7 @@ func TestOutboundCancelRollsBackWhenAuditFails(t *testing.T) {
 		map[string]domain.Customer{}, auditSvc)
 
 	err := svc.Cancel(context.Background(), domain.AuthUser{UserID: "u1"},
-		dto.CancelTransactionRequest{ID: "trx-2"})
+		dto.CancelTransactionRequest{ID: "trx-2", Reason: "salah input"})
 	if err == nil {
 		t.Fatal("expected audit failure")
 	}

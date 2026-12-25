@@ -49,25 +49,25 @@ This document tracks the migration and improvement process for the existing Guda
 
 ## Schema Review
 
-* [ ] Review all tables
-* [ ] Review foreign keys
-* [ ] Review indexes
-* [ ] Review constraints
+* [x] Review all tables
+* [x] Review foreign keys
+* [x] Review indexes
+* [x] Review constraints
 
 ---
 
 ## Migrations
 
-* [ ] Standardize migration naming
+* [x] Standardize migration naming
 * [x] Create missing product SKU migration
-* [ ] Add rollback support
+* [x] Add rollback support
 
 ---
 
 ## Performance
 
-* [ ] Add product indexes
-* [ ] Add warehouse indexes
+* [x] Add product indexes
+* [x] Add warehouse indexes
 * [x] Add mutation indexes
 * [x] Add transaction indexes
 
@@ -158,7 +158,7 @@ This document tracks the migration and improvement process for the existing Guda
 * [x] Pagination
 * [x] Search
 * [x] Filtering
-* [ ] Sorting
+* [x] Sorting
 
 ---
 
@@ -168,7 +168,7 @@ This document tracks the migration and improvement process for the existing Guda
 
 * [x] Create users table
 * [x] Create roles table
-* [ ] Create permissions table
+* Not needed: permissions table (the three roles are fixed, see DESIGN.md section 13)
 
 ---
 
@@ -187,7 +187,11 @@ This document tracks the migration and improvement process for the existing Guda
 * [x] Permission checks
 * [x] Protect master data write endpoints (supplier, customer, product, warehouse — OWNER/ADMIN)
 * [x] Protect inbound/outbound create (OWNER/ADMIN/WAREHOUSE_STAFF)
-* [x] Protect inbound/outbound delete (OWNER/ADMIN)
+* [x] Remove inbound/outbound delete: it left stock and history behind. Cancellation replaces it
+* [x] Require a token on every API route except login and documentation
+* [x] User management and audit log for OWNER only
+* [x] End sessions after a password change; apply a new role or status immediately
+* [x] Limit failed logins
 * [x] Auth context passed to inbound/outbound Create audit log
 
 ---
@@ -254,9 +258,9 @@ This document tracks the migration and improvement process for the existing Guda
 ## Unit Tests
 
 * [x] Product service tests
-* [ ] Supplier service tests
-* [ ] Customer service tests
-* [ ] Warehouse service tests
+* [x] Supplier service tests
+* [x] Customer service tests
+* [x] Warehouse service tests
 * [x] Stock mutation pagination service tests
 
 ---
@@ -291,6 +295,8 @@ This document tracks the migration and improvement process for the existing Guda
 * [x] Stock mutation pagination and filter tests
 * [x] Master data audit logging
 * [x] User creation audit logging
+* [x] Integration tests of the whole API on a real PostgreSQL database
+* [x] Concurrent stock changes on a real PostgreSQL database
 
 ---
 
@@ -299,8 +305,8 @@ This document tracks the migration and improvement process for the existing Guda
 * [x] API documentation
 * [x] Swagger/OpenAPI
 * [x] Consistent frontend API client paths
-* [ ] Consistent response format
-* [ ] Error standardization
+* [x] Consistent response format
+* [x] Error standardization
 
 ---
 
@@ -315,7 +321,7 @@ This document tracks the migration and improvement process for the existing Guda
 * [x] Inbound pages
 * [x] Outbound pages
 * [x] Stock pages
-* [ ] Report pages
+* [x] Report pages
 
 ---
 
@@ -323,20 +329,20 @@ This document tracks the migration and improvement process for the existing Guda
 
 * [x] Dockerfile
 * [x] docker-compose
-* [ ] Makefile improvements
+* [x] Makefile improvements
 * [x] CI pipeline
-* [ ] Linter
-* [ ] Formatter
+* [x] Linter
+* [x] Formatter
 
 ---
 
 # Phase 13 — Documentation
 
-* [ ] Update README.md
-* [ ] Update PRD.md
-* [ ] Update DESIGN.md
-* [ ] Update AGENTS.md
-* [ ] API documentation
+* [x] Update README.md
+* [x] Review PRD.md (requirements unchanged)
+* [x] Update DESIGN.md
+* [x] Update AGENTS.md
+* [x] API documentation
 
 ---
 
@@ -389,8 +395,8 @@ P3 (Future)
 ## Frontend Foundation
 
 - [x] Inspect existing frontend
-- [ ] Create React/Vite structure if missing
-- [ ] Add TypeScript support
+- [x] Create React/Vite structure if missing
+- Not planned: TypeScript (the frontend stays in plain JavaScript)
 - [x] Add routing
 - [x] Add API client
 - [x] Add environment config
@@ -403,7 +409,7 @@ P3 (Future)
 
 - [x] Login page (`Login.jsx`)
 - [x] Auth utilities (`auth.js` — token storage, getUser, clearAuth)
-- [x] Authenticated API client (`libs/api.js` — Bearer header, 401 redirect, 403 alert)
+- [x] Authenticated API client (`libs/api.js` — Bearer header, 401 returns to login)
 - [x] Protected route component (`ProtectedRoute.jsx`)
 - [x] Logout button in sidebar with user identity and role display
 
@@ -444,7 +450,8 @@ P3 (Future)
 - [x] Stock mutation history
 - [x] Stock mutation pagination
 - [x] Filters
-- [ ] Export buttons placeholder
+- [x] Export to Excel and PDF
+- [x] Stock report page with status, search and sorting
 
 ## Operational History Pages
 
@@ -456,6 +463,9 @@ P3 (Future)
 - [x] Stock opname detail modal
 - [x] Stock opname display fields
 - [x] Stock opname warehouse/date filters
+- [x] Stock adjustment create form
+- [x] Stock opname create form, filled from the current stock
+- [x] Own detail page instead of a modal
 
 ## Frontend Tests
 
@@ -465,6 +475,13 @@ P3 (Future)
 - [x] Multi-item outbound stock validation tests
 - [x] Role-based cancellation action tests
 - [x] Cancellation reason validation test
+- [x] Browser smoke test on desktop and phone (`scripts/browser-smoke.mjs`)
+
+## System Pages
+
+- [x] Users page
+- [x] Audit log page
+- [x] Account page with password change
 
 ## UI Components
 
@@ -526,9 +543,17 @@ P3 (Future)
 ## CI/CD
 
 - [x] GitHub Actions backend fmt, vet, test, build
-- [x] GitHub Actions frontend install, test, build
+- [x] GitHub Actions frontend install, lint, test, build
+- [x] GitHub Actions integration tests on PostgreSQL, race detector, staticcheck
+- [x] End-to-end test of the Docker stack (`scripts/compose_smoke.py`)
+
+## Backup
+
+- [x] Backup and restore scripts with a restore drill (docs/BACKUP.md)
+- [ ] Schedule the daily backup on the production host
 
 ## Swagger/OpenAPI
 
 - [x] Serve Swagger UI
 - [x] Serve OpenAPI JSON spec
+- [x] Build the request and response schemas from the DTOs

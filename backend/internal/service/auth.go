@@ -5,114 +5,73 @@ import (
 	"backend/dto"
 	"backend/internal/util"
 	"context"
-	"database/sql"
-	"errors"
+	"slices"
 	"time"
 
-	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
 type authService struct {
-	repo          domain.AuthRepository
-	auditService  domain.AuditService
+	users         domain.UserRepository
 	jwtSecret     string
 	jwtExpiration time.Duration
 }
 
-func NewAuth(repo domain.AuthRepository, auditService domain.AuditService, jwtSecret string, jwtExpiration time.Duration) domain.AuthService {
-	return &authService{repo: repo, auditService: auditService, jwtSecret: jwtSecret, jwtExpiration: jwtExpiration}
+func NewAuth(users domain.UserRepository, jwtSecret string, jwtExpiration time.Duration) domain.AuthService {
+	return &authService{users: users, jwtSecret: jwtSecret, jwtExpiration: jwtExpiration}
 }
 
-func (s authService) Login(ctx context.Context, req dto.LoginRequest) (dto.LoginResponse, error) {
-	if s.jwtSecret == "" {
-		return dto.LoginResponse{}, errors.New("JWT secret is required")
-	}
+// unknownUserHash is compared when no account matches, so response times do not
+// reveal which email addresses exist.
+var unknownUserHash, _ = bcrypt.GenerateFromPassword([]byte("unknown user"), bcrypt.DefaultCost)
 
-	user, err := s.repo.GetUserByEmail(ctx, req.Email)
+func (s authService) Login(ctx context.Context, req dto.LoginRequest) (dto.LoginResponse, error) {
+	user, err := s.users.GetByEmail(ctx, normalizeEmail(req.Email))
 	if err != nil {
 		return dto.LoginResponse{}, err
 	}
-	if user.UserPK == "" || !user.IsActive {
-		return dto.LoginResponse{}, util.ErrUnauthorized
+	hash := unknownUserHash
+	if user.UserPK != "" {
+		hash = []byte(user.PasswordHash)
 	}
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
-		return dto.LoginResponse{}, util.ErrUnauthorized
+	passwordMatches := bcrypt.CompareHashAndPassword(hash, []byte(req.Password)) == nil
+	if user.UserPK == "" || !user.IsActive || !passwordMatches {
+		return dto.LoginResponse{}, util.Unauthorized("Email atau password salah")
 	}
 
 	token, err := createToken(s.jwtSecret, s.jwtExpiration, user)
 	if err != nil {
 		return dto.LoginResponse{}, err
 	}
-
-	return dto.LoginResponse{
-		Token: token,
-		User:  mapUser(user),
-	}, nil
+	return dto.LoginResponse{Token: token, User: mapUser(user)}, nil
 }
 
-func (s authService) CreateUser(ctx context.Context, auth domain.AuthUser, req dto.CreateUserRequest) (dto.UserData, error) {
-	role, err := s.repo.GetRoleByCode(ctx, req.RoleCode)
+func (s authService) Authenticate(ctx context.Context, token string) (domain.AuthUser, error) {
+	claims, err := parseToken(s.jwtSecret, token)
+	if err != nil {
+		return domain.AuthUser{}, util.ErrUnauthorized
+	}
+	user, err := s.users.GetByID(ctx, claims.UserID)
+	if err != nil {
+		return domain.AuthUser{}, err
+	}
+	if user.UserPK == "" || !user.IsActive || user.TokenVersion != claims.TokenVersion {
+		return domain.AuthUser{}, util.ErrUnauthorized
+	}
+	return domain.AuthUser{UserID: user.UserPK, Name: user.Name, Email: user.Email, Role: user.RoleCode}, nil
+}
+
+func (s authService) Profile(ctx context.Context, auth domain.AuthUser) (dto.UserData, error) {
+	user, err := s.users.GetByID(ctx, auth.UserID)
 	if err != nil {
 		return dto.UserData{}, err
 	}
-	if role.RolePK == "" {
-		return dto.UserData{}, util.ErrNotFound
+	if user.UserPK == "" {
+		return dto.UserData{}, util.ErrUnauthorized
 	}
-
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-	if err != nil {
-		return dto.UserData{}, err
-	}
-
-	now := time.Now()
-	user := domain.User{
-		UserPK:       uuid.NewString(),
-		RoleID:       role.RolePK,
-		RoleCode:     role.RoleCode,
-		Name:         req.Name,
-		Email:        req.Email,
-		PasswordHash: string(hashedPassword),
-		IsActive:     true,
-		CreatedAt:    sql.NullTime{Valid: true, Time: now},
-		UpdatedAt:    sql.NullTime{Valid: true, Time: now},
-	}
-
-	created, err := s.repo.CreateUser(ctx, user)
-	if err != nil {
-		return dto.UserData{}, err
-	}
-	created.RoleCode = role.RoleCode
-	if err := s.auditService.Log(ctx, nil, auth, domain.AuditCreate, "user", created.UserPK, "created user "+created.Email); err != nil {
-		return dto.UserData{}, err
-	}
-	return mapUser(created), nil
-}
-
-func mapUser(user domain.User) dto.UserData {
-	return dto.UserData{
-		UserID:   user.UserPK,
-		Name:     user.Name,
-		Email:    user.Email,
-		RoleCode: user.RoleCode,
-	}
-}
-
-func ValidateToken(secret string, token string) (domain.AuthUser, error) {
-	if secret == "" {
-		return domain.AuthUser{}, errors.New("JWT secret is required")
-	}
-	return parseToken(secret, token)
+	return mapUser(user), nil
 }
 
 func CanAccess(role string, allowedRoles ...string) bool {
-	if role == domain.RoleOwner {
-		return true
-	}
-	for _, allowed := range allowedRoles {
-		if role == allowed {
-			return true
-		}
-	}
-	return false
+	return role == domain.RoleOwner || slices.Contains(allowedRoles, role)
 }

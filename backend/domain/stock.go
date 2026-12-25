@@ -7,10 +7,18 @@ import (
 )
 
 const (
-	MutationInbound        = "inbound"
-	MutationOutbound       = "outbound"
-	MutationInboundCancel  = "inbound_cancel"
-	MutationOutboundCancel = "outbound_cancel"
+	MutationInbound         = "inbound"
+	MutationOutbound        = "outbound"
+	MutationInboundCancel   = "inbound_cancel"
+	MutationOutboundCancel  = "outbound_cancel"
+	MutationStockAdjustment = "stock_adjustment"
+	MutationStockOpname     = "stock_opname"
+)
+
+const (
+	StockStatusEmpty = "EMPTY"
+	StockStatusLow   = "LOW"
+	StockStatusSafe  = "SAFE"
 )
 
 type Stock struct {
@@ -32,20 +40,16 @@ type StockMutation struct {
 }
 
 type StockRepository interface {
-	BeginTx(ctx context.Context) (Transaction, error)
+	TransactionManager
+	// GetBalanceForUpdate locks the balance row until the transaction ends.
 	GetBalanceForUpdate(ctx context.Context, tx Transaction, productID string, warehouseID string) (int, error)
-	GetBalance(ctx context.Context, productID string, warehouseID string) (int, error)
 	UpsertBalance(ctx context.Context, tx Transaction, stock Stock) error
 	CreateMutation(ctx context.Context, tx Transaction, mutation StockMutation) error
-	GetGlobalStock(ctx context.Context) ([]dto.StockData, error)
-	GetStockByWarehouse(ctx context.Context, warehouseID string) ([]dto.StockData, error)
-	GetStockByProduct(ctx context.Context, productID string) ([]dto.StockData, error)
+	GetStock(ctx context.Context, filter dto.StockFilter) ([]dto.StockData, int, error)
 	GetMutation(ctx context.Context, filter dto.StockMutationFilter) ([]dto.StockMutationData, int, error)
 }
 
 type StockService interface {
-	Global(ctx context.Context) ([]dto.StockData, error)
-	ByWarehouse(ctx context.Context, warehouseID string) ([]dto.StockData, error)
-	ByProduct(ctx context.Context, productID string) ([]dto.StockData, error)
+	Index(ctx context.Context, filter dto.StockFilter) ([]dto.StockData, dto.PaginationMeta, error)
 	Mutations(ctx context.Context, filter dto.StockMutationFilter) (dto.PaginatedResponse[dto.StockMutationData], error)
 }

@@ -6,7 +6,6 @@ import (
 	"backend/internal/util"
 	"context"
 	"database/sql"
-	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,119 +13,109 @@ import (
 
 type customerService struct {
 	customerRepository domain.CustomerRepository
+	transactions       domain.TransactionManager
 	auditService       domain.AuditService
 }
 
-func NewCustomer(customerRepository domain.CustomerRepository, auditService domain.AuditService) domain.CustomerService {
-	return &customerService{customerRepository: customerRepository, auditService: auditService}
+func NewCustomer(customerRepository domain.CustomerRepository, transactions domain.TransactionManager, auditService domain.AuditService) domain.CustomerService {
+	return &customerService{customerRepository: customerRepository, transactions: transactions, auditService: auditService}
 }
 
-func (c customerService) Index(ctx context.Context, filter dto.ListRequest) ([]dto.CustomerData, dto.PaginationMeta, error) {
-	customers, total, err := c.customerRepository.GetAll(ctx, filter)
+func (s customerService) Index(ctx context.Context, filter dto.ListRequest) ([]dto.CustomerData, dto.PaginationMeta, error) {
+	customers, total, err := s.customerRepository.GetAll(ctx, filter)
 	if err != nil {
 		return nil, dto.PaginationMeta{}, err
 	}
 
-	var customerData []dto.CustomerData
+	items := make([]dto.CustomerData, 0, len(customers))
 	for _, customer := range customers {
-		customerData = append(customerData, dto.CustomerData{
-			CustomerName: customer.CustomerName,
-			CustomerPK:   customer.CustomerPK,
-			CreatedAt:    customer.CreatedAt,
-			UpdatedAt:    customer.UpdatedAt,
-		})
+		items = append(items, mapCustomer(customer))
 	}
-
-	return customerData, dto.PaginationMeta{Page: filter.Page, Limit: filter.Limit, Total: total}, nil
+	return items, dto.PaginationMeta{Page: filter.Page, Limit: filter.Limit, Total: total}, nil
 }
 
-func (c customerService) Create(ctx context.Context, auth domain.AuthUser, req dto.CreateCustomerRequest) (dto.CustomerData, error) {
+func (s customerService) Show(ctx context.Context, id string) (dto.CustomerData, error) {
+	customer, err := s.find(ctx, id)
+	if err != nil {
+		return dto.CustomerData{}, err
+	}
+	return mapCustomer(customer), nil
+}
+
+func (s customerService) Create(ctx context.Context, auth domain.AuthUser, req dto.CreateCustomerRequest) (dto.CustomerData, error) {
+	name, err := requireText(req.CustomerName, "Nama pelanggan")
+	if err != nil {
+		return dto.CustomerData{}, err
+	}
+
+	now := sql.NullTime{Valid: true, Time: time.Now()}
 	customer := domain.Customer{
 		CustomerPK:   uuid.NewString(),
-		CustomerName: req.CustomerName,
-		CreatedAt:    sql.NullTime{Valid: true, Time: time.Now()},
-		UpdatedAt:    sql.NullTime{Valid: true, Time: time.Now()},
+		CustomerName: name,
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}
-
-	created, err := c.customerRepository.Create(ctx, &customer)
+	err = inTransaction(ctx, s.transactions, func(tx domain.Transaction) error {
+		if err := s.customerRepository.Create(ctx, tx, &customer); err != nil {
+			return err
+		}
+		return s.auditService.Log(ctx, tx, auth, domain.AuditCreate, "customer", customer.CustomerPK, "Membuat pelanggan "+customer.CustomerName)
+	})
 	if err != nil {
 		return dto.CustomerData{}, err
 	}
-	if err := c.auditService.Log(ctx, nil, auth, domain.AuditCreate, "customer", created.CustomerPK, "created customer "+created.CustomerName); err != nil {
-		return dto.CustomerData{}, err
-	}
-
-	return dto.CustomerData{
-		CustomerPK:   created.CustomerPK,
-		CustomerName: created.CustomerName,
-		CreatedAt:    created.CreatedAt,
-		UpdatedAt:    created.UpdatedAt,
-	}, nil
+	return mapCustomer(customer), nil
 }
 
-func (c customerService) Update(ctx context.Context, auth domain.AuthUser, req dto.UpdateCustomerRequest) error {
-	if req.CustomerPK == "" {
-		return errors.New("customer id is required")
+func (s customerService) Update(ctx context.Context, auth domain.AuthUser, req dto.UpdateCustomerRequest) error {
+	name, err := requireText(req.CustomerName, "Nama pelanggan")
+	if err != nil {
+		return err
 	}
-
-	persisted, err := c.customerRepository.GetByID(ctx, req.CustomerPK)
-
+	customer, err := s.find(ctx, req.CustomerPK)
 	if err != nil {
 		return err
 	}
 
-	if persisted.CustomerPK == "" {
-		return util.ErrNotFound
-	}
-
-	persisted.CustomerName = req.CustomerName
-	persisted.UpdatedAt = sql.NullTime{Valid: true, Time: time.Now()}
-
-	if err := c.customerRepository.Update(ctx, &persisted); err != nil {
-		return err
-	}
-	return c.auditService.Log(ctx, nil, auth, domain.AuditUpdate, "customer", persisted.CustomerPK, "updated customer "+persisted.CustomerName)
+	customer.CustomerName = name
+	customer.UpdatedAt = sql.NullTime{Valid: true, Time: time.Now()}
+	return inTransaction(ctx, s.transactions, func(tx domain.Transaction) error {
+		if err := s.customerRepository.Update(ctx, tx, &customer); err != nil {
+			return err
+		}
+		return s.auditService.Log(ctx, tx, auth, domain.AuditUpdate, "customer", customer.CustomerPK, "Mengubah pelanggan "+customer.CustomerName)
+	})
 }
 
-func (c customerService) Delete(ctx context.Context, auth domain.AuthUser, id string) error {
-	if id == "" {
-		return errors.New("customer id is required")
-	}
-
-	exist, err := c.customerRepository.GetByID(ctx, id)
-
+func (s customerService) Delete(ctx context.Context, auth domain.AuthUser, id string) error {
+	customer, err := s.find(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	if exist.CustomerPK == "" {
-		return util.ErrNotFound
-	}
-
-	if err := c.customerRepository.Delete(ctx, id); err != nil {
-		return err
-	}
-	return c.auditService.Log(ctx, nil, auth, domain.AuditDelete, "customer", exist.CustomerPK, "deleted customer "+exist.CustomerName)
+	return inTransaction(ctx, s.transactions, func(tx domain.Transaction) error {
+		if err := s.customerRepository.Delete(ctx, tx, id); err != nil {
+			return err
+		}
+		return s.auditService.Log(ctx, tx, auth, domain.AuditDelete, "customer", customer.CustomerPK, "Menghapus pelanggan "+customer.CustomerName)
+	})
 }
 
-func (c customerService) Show(ctx context.Context, id string) (dto.CustomerData, error) {
-	if id == "" {
-		return dto.CustomerData{}, errors.New("customer id is required")
-	}
-
-	customer, err := c.customerRepository.GetByID(ctx, id)
-
+func (s customerService) find(ctx context.Context, id string) (domain.Customer, error) {
+	customer, err := s.customerRepository.GetByID(ctx, id)
 	if err != nil {
-		return dto.CustomerData{}, err
+		return domain.Customer{}, err
 	}
-
 	if customer.CustomerPK == "" {
-		return dto.CustomerData{}, util.ErrNotFound
+		return domain.Customer{}, util.NotFound("Pelanggan tidak ditemukan")
 	}
+	return customer, nil
+}
+
+func mapCustomer(customer domain.Customer) dto.CustomerData {
 	return dto.CustomerData{
-		CustomerName: customer.CustomerName,
 		CustomerPK:   customer.CustomerPK,
-		CreatedAt:    customer.CreatedAt,
-		UpdatedAt:    customer.UpdatedAt,
-	}, nil
+		CustomerName: customer.CustomerName,
+		CreatedAt:    dto.Timestamp(customer.CreatedAt),
+		UpdatedAt:    dto.Timestamp(customer.UpdatedAt),
+	}
 }

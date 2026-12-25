@@ -6,9 +6,6 @@ import (
 	"backend/internal/util"
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,173 +13,138 @@ import (
 
 type productService struct {
 	productRepository domain.ProductRepository
+	transactions      domain.TransactionManager
 	auditService      domain.AuditService
 }
 
-func NewProduct(productRepository domain.ProductRepository, auditService domain.AuditService) domain.ProductService {
-	return &productService{productRepository: productRepository, auditService: auditService}
+func NewProduct(productRepository domain.ProductRepository, transactions domain.TransactionManager, auditService domain.AuditService) domain.ProductService {
+	return &productService{productRepository: productRepository, transactions: transactions, auditService: auditService}
 }
 
-func (p productService) Index(ctx context.Context, filter dto.ListRequest) ([]dto.ProductData, dto.PaginationMeta, error) {
-	products, total, err := p.productRepository.GetAll(ctx, filter)
+func (s productService) Index(ctx context.Context, filter dto.ListRequest) ([]dto.ProductData, dto.PaginationMeta, error) {
+	products, total, err := s.productRepository.GetAll(ctx, filter)
 	if err != nil {
 		return nil, dto.PaginationMeta{}, err
 	}
 
-	var productData []dto.ProductData
+	items := make([]dto.ProductData, 0, len(products))
 	for _, product := range products {
-		productData = append(productData, dto.ProductData{
-			ProductName: product.ProductName,
-			ProductPK:   product.ProductPK,
-			SKU:         product.SKU,
-			PcsPerDus:   product.PcsPerDus,
-			CreatedAt:   product.CreatedAt,
-			UpdatedAt:   product.UpdatedAt,
-		})
+		items = append(items, mapProduct(product))
 	}
-
-	return productData, dto.PaginationMeta{Page: filter.Page, Limit: filter.Limit, Total: total}, nil
+	return items, dto.PaginationMeta{Page: filter.Page, Limit: filter.Limit, Total: total}, nil
 }
 
-func (p productService) Create(ctx context.Context, auth domain.AuthUser, req dto.CreateProductRequest) (dto.ProductData, error) {
-	sku := strings.TrimSpace(req.SKU)
-	if sku == "" {
-		return dto.ProductData{}, errors.New("product sku is required")
-	}
-	existing, err := p.productRepository.GetBySKU(ctx, sku)
+func (s productService) Show(ctx context.Context, id string) (dto.ProductData, error) {
+	product, err := s.find(ctx, id)
 	if err != nil {
 		return dto.ProductData{}, err
 	}
-	if existing.ProductPK != "" {
-		return dto.ProductData{}, fmt.Errorf("%w: product sku already exists", util.ErrConflict)
+	return mapProduct(product), nil
+}
+
+func (s productService) Create(ctx context.Context, auth domain.AuthUser, req dto.CreateProductRequest) (dto.ProductData, error) {
+	now := sql.NullTime{Valid: true, Time: time.Now()}
+	product := domain.Product{ProductPK: uuid.NewString(), PcsPerDus: 1, CreatedAt: now, UpdatedAt: now}
+	if err := s.applyChanges(ctx, &product, req.SKU, req.ProductName, req.PcsPerDus, req.MinStockPcs); err != nil {
+		return dto.ProductData{}, err
 	}
 
-	pcsPerDus := req.PcsPerDus
-	if pcsPerDus <= 0 {
-		pcsPerDus = 1
-	}
-
-	product := domain.Product{
-		ProductPK:   uuid.NewString(),
-		SKU:         sku,
-		ProductName: req.ProductName,
-		PcsPerDus:   pcsPerDus,
-		CreatedAt:   sql.NullTime{Valid: true, Time: time.Now()},
-		UpdatedAt:   sql.NullTime{Valid: true, Time: time.Now()},
-	}
-
-	created, err := p.productRepository.Create(ctx, &product)
-	if err != nil {
-		if isDuplicateSKUError(err) {
-			return dto.ProductData{}, fmt.Errorf("%w: product sku already exists", util.ErrConflict)
+	err := inTransaction(ctx, s.transactions, func(tx domain.Transaction) error {
+		if err := s.productRepository.Create(ctx, tx, &product); err != nil {
+			return err
 		}
+		return s.auditService.Log(ctx, tx, auth, domain.AuditCreate, "product", product.ProductPK, "Membuat produk "+productLabel(product.SKU, product.ProductName))
+	})
+	if err != nil {
 		return dto.ProductData{}, err
 	}
-	if err := p.auditService.Log(ctx, nil, auth, domain.AuditCreate, "product", created.ProductPK, "created product "+created.SKU); err != nil {
-		return dto.ProductData{}, err
-	}
-
-	return dto.ProductData{
-		ProductPK:   created.ProductPK,
-		SKU:         created.SKU,
-		ProductName: created.ProductName,
-		PcsPerDus:   created.PcsPerDus,
-		CreatedAt:   created.CreatedAt,
-		UpdatedAt:   created.UpdatedAt,
-	}, nil
+	return mapProduct(product), nil
 }
 
-func (p productService) Update(ctx context.Context, auth domain.AuthUser, req dto.UpdateProductRequest) error {
-	if req.ProductPK == "" {
-		return errors.New("product id is required")
-	}
-
-	persisted, err := p.productRepository.GetByID(ctx, req.ProductPK)
-
+func (s productService) Update(ctx context.Context, auth domain.AuthUser, req dto.UpdateProductRequest) error {
+	product, err := s.find(ctx, req.ProductPK)
 	if err != nil {
 		return err
 	}
-
-	if persisted.ProductPK == "" {
-		return util.ErrNotFound
-	}
-
-	sku := strings.TrimSpace(req.SKU)
-	if sku == "" {
-		return errors.New("product sku is required")
-	}
-	existing, err := p.productRepository.GetBySKU(ctx, sku)
-	if err != nil {
+	if err := s.applyChanges(ctx, &product, req.SKU, req.ProductName, req.PcsPerDus, req.MinStockPcs); err != nil {
 		return err
 	}
-	if existing.ProductPK != "" && existing.ProductPK != req.ProductPK {
-		return fmt.Errorf("%w: product sku already exists", util.ErrConflict)
-	}
 
-	persisted.SKU = sku
-	persisted.ProductName = req.ProductName
-	if req.PcsPerDus > 0 {
-		persisted.PcsPerDus = req.PcsPerDus
-	}
-	persisted.UpdatedAt = sql.NullTime{Valid: true, Time: time.Now()}
-
-	if err := p.productRepository.Update(ctx, &persisted); err != nil {
-		if isDuplicateSKUError(err) {
-			return fmt.Errorf("%w: product sku already exists", util.ErrConflict)
+	product.UpdatedAt = sql.NullTime{Valid: true, Time: time.Now()}
+	return inTransaction(ctx, s.transactions, func(tx domain.Transaction) error {
+		if err := s.productRepository.Update(ctx, tx, &product); err != nil {
+			return err
 		}
-		return err
-	}
-	return p.auditService.Log(ctx, nil, auth, domain.AuditUpdate, "product", persisted.ProductPK, "updated product "+persisted.SKU)
+		return s.auditService.Log(ctx, tx, auth, domain.AuditUpdate, "product", product.ProductPK, "Mengubah produk "+productLabel(product.SKU, product.ProductName))
+	})
 }
 
-func isDuplicateSKUError(err error) bool {
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "idx_products_sku") ||
-		strings.Contains(message, "products_sku") ||
-		(strings.Contains(message, "duplicate") && strings.Contains(message, "sku"))
-}
-
-func (p productService) Delete(ctx context.Context, auth domain.AuthUser, id string) error {
-	if id == "" {
-		return errors.New("product id is required")
-	}
-
-	exist, err := p.productRepository.GetByID(ctx, id)
-
+func (s productService) Delete(ctx context.Context, auth domain.AuthUser, id string) error {
+	product, err := s.find(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	if exist.ProductPK == "" {
-		return util.ErrNotFound
-	}
-
-	if err := p.productRepository.Delete(ctx, id); err != nil {
-		return err
-	}
-	return p.auditService.Log(ctx, nil, auth, domain.AuditDelete, "product", exist.ProductPK, "deleted product "+exist.SKU)
+	return inTransaction(ctx, s.transactions, func(tx domain.Transaction) error {
+		if err := s.productRepository.Delete(ctx, tx, id); err != nil {
+			return err
+		}
+		return s.auditService.Log(ctx, tx, auth, domain.AuditDelete, "product", product.ProductPK, "Menghapus produk "+productLabel(product.SKU, product.ProductName))
+	})
 }
 
-func (p productService) Show(ctx context.Context, id string) (dto.ProductData, error) {
-	if id == "" {
-		return dto.ProductData{}, errors.New("product id is required")
-	}
-
-	product, err := p.productRepository.GetByID(ctx, id)
-
+func (s productService) find(ctx context.Context, id string) (domain.Product, error) {
+	product, err := s.productRepository.GetByID(ctx, id)
 	if err != nil {
-		return dto.ProductData{}, err
+		return domain.Product{}, err
 	}
-
 	if product.ProductPK == "" {
-		return dto.ProductData{}, util.ErrNotFound
+		return domain.Product{}, util.NotFound("Produk tidak ditemukan")
 	}
+	return product, nil
+}
+
+// applyChanges validates the editable fields and copies them to product. A zero
+// pcsPerDus keeps the current conversion.
+func (s productService) applyChanges(ctx context.Context, product *domain.Product, sku string, name string, pcsPerDus int, minStockPcs int) error {
+	sku, err := requireText(sku, "SKU produk")
+	if err != nil {
+		return err
+	}
+	name, err = requireText(name, "Nama produk")
+	if err != nil {
+		return err
+	}
+	if pcsPerDus < 0 {
+		return util.Invalid("Isi pcs per dus harus lebih dari nol")
+	}
+	if minStockPcs < 0 {
+		return util.Invalid("Stok minimum tidak boleh negatif")
+	}
+	existing, err := s.productRepository.GetBySKU(ctx, sku)
+	if err != nil {
+		return err
+	}
+	if existing.ProductPK != "" && existing.ProductPK != product.ProductPK {
+		return util.Conflict("SKU produk sudah dipakai")
+	}
+
+	product.SKU = sku
+	product.ProductName = name
+	product.MinStockPcs = minStockPcs
+	if pcsPerDus > 0 {
+		product.PcsPerDus = pcsPerDus
+	}
+	return nil
+}
+
+func mapProduct(product domain.Product) dto.ProductData {
 	return dto.ProductData{
-		ProductName: product.ProductName,
 		ProductPK:   product.ProductPK,
 		SKU:         product.SKU,
+		ProductName: product.ProductName,
 		PcsPerDus:   product.PcsPerDus,
-		CreatedAt:   product.CreatedAt,
-		UpdatedAt:   product.UpdatedAt,
-	}, nil
+		MinStockPcs: product.MinStockPcs,
+		CreatedAt:   dto.Timestamp(product.CreatedAt),
+		UpdatedAt:   dto.Timestamp(product.UpdatedAt),
+	}
 }

@@ -12,26 +12,14 @@ type productApi struct {
 	productService domain.ProductService
 }
 
-func NewProduct(app *fiber.App, productService domain.ProductService, jwtSecret string) {
+func NewProduct(app *fiber.App, productService domain.ProductService) {
 	p := productApi{productService: productService}
 
 	app.Get("/api/products", p.Index)
 	app.Get("/api/products/:id", p.Show)
-	app.Post("/api/products",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		p.Create,
-	)
-	app.Put("/api/products/:id",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		p.Update,
-	)
-	app.Delete("/api/products/:id",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		p.Delete,
-	)
+	app.Post("/api/products", managersOnly, p.Create)
+	app.Put("/api/products/:id", managersOnly, p.Update)
+	app.Delete("/api/products/:id", managersOnly, p.Delete)
 }
 
 func (p productApi) Index(ctx *fiber.Ctx) error {
@@ -51,7 +39,7 @@ func (p productApi) Create(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.CreateProductRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 
@@ -69,7 +57,7 @@ func (p productApi) Update(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.UpdateProductRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 
