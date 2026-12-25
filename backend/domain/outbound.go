@@ -38,24 +38,19 @@ type OutboundDetail struct {
 }
 
 type OutboundRepository interface {
-	GetAllHeader(ctx context.Context) ([]OutboundHeader, error)
-	GetPaginatedHeader(ctx context.Context, filter dto.ListRequest) ([]OutboundHeader, int, error)
+	GetPaginatedHeader(ctx context.Context, filter dto.TransactionFilter) ([]OutboundHeader, int, error)
 	GetHeaderByID(ctx context.Context, id string) (OutboundHeader, error)
 	CreateHeader(ctx context.Context, tx Transaction, header *OutboundHeader) error
 	UpdateHeaderStatus(ctx context.Context, tx Transaction, header *OutboundHeader) error
-	DeleteHeader(ctx context.Context, id string) error
 
 	GetDetailsByHeaderID(ctx context.Context, headerID string) ([]OutboundDetail, error)
 	GetDetailsByHeaderIDs(ctx context.Context, headerIDs []string) ([]OutboundDetail, error)
 	CreateDetail(ctx context.Context, tx Transaction, detail *OutboundDetail) error
-	DeleteDetail(ctx context.Context, id string) error
 }
 
 type OutboundService interface {
-	Index(ctx context.Context) ([]dto.OutboundHeaderData, error)
-	IndexPaginated(ctx context.Context, filter dto.ListRequest) (dto.PaginatedResponse[dto.OutboundHeaderData], error)
+	Index(ctx context.Context, filter dto.TransactionFilter) (dto.PaginatedResponse[dto.OutboundHeaderData], error)
 	Show(ctx context.Context, id string) (dto.OutboundHeaderData, error)
-	Create(ctx context.Context, auth AuthUser, req dto.CreateOutboundRequest) error
+	Create(ctx context.Context, auth AuthUser, req dto.CreateOutboundRequest) (dto.OutboundHeaderData, error)
 	Cancel(ctx context.Context, auth AuthUser, req dto.CancelTransactionRequest) error
-	Delete(ctx context.Context, id string) error
 }

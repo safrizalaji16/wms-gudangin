@@ -1,7 +1,8 @@
+@tailwind base;
+@tailwind components;
+
 :root {
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #172033;
-  background: #f5f7fb;
   --bg: #f5f7fb;
   --surface: #ffffff;
   --surface-muted: #f8fafc;
@@ -20,6 +21,9 @@
   --warning-soft: #fffbeb;
   --shadow-sm: 0 1px 2px rgb(16 24 40 / 0.06);
   --shadow-md: 0 10px 24px rgb(16 24 40 / 0.08);
+  --series-in: #2563eb;
+  --series-out: #f47230;
+  --gridline: #e8edf4;
 }
 
 * {
@@ -64,7 +68,7 @@ textarea:focus-visible {
   position: fixed;
   inset: 0 auto 0 0;
   z-index: 40;
-  width: 280px;
+  width: 260px;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border);
@@ -93,12 +97,11 @@ textarea:focus-visible {
   position: sticky;
   top: 0;
   z-index: 30;
-  height: 64px;
+  height: 60px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 20px;
+  gap: 10px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--border);
   background: rgb(255 255 255 / 0.92);
   backdrop-filter: blur(12px);
@@ -112,7 +115,41 @@ textarea:focus-visible {
 
 .page-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-radius: 7px;
+  padding: 7px 12px;
+  color: #475467;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.nav-item:hover {
+  color: var(--primary-dark);
+  background: var(--surface-muted);
+}
+
+.nav-item.active {
+  color: var(--primary-dark);
+  background: var(--primary-soft);
+  font-weight: 600;
+}
+
+.link {
+  color: var(--primary-dark);
+  font-weight: 600;
+}
+
+.link:hover {
+  text-decoration: underline;
 }
 
 .card {
@@ -123,7 +160,66 @@ textarea:focus-visible {
 }
 
 .card-pad {
-  padding: 18px;
+  padding: 16px;
+}
+
+.card-link {
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.card-link:hover {
+  border-color: #bfdbfe;
+  box-shadow: var(--shadow-md);
+}
+
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.filter-grid > :first-child,
+.filter-grid > :last-child {
+  grid-column: 1 / -1;
+}
+
+.stat-icon {
+  flex-shrink: 0;
+  border-radius: 8px;
+  padding: 9px;
+  color: var(--primary-dark);
+  background: var(--primary-soft);
+}
+
+.stat-icon-warning {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.stat-icon-success {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.notice {
+  display: flex;
+  gap: 12px;
+  border: 1px solid;
+  border-radius: 8px;
+  padding: 14px 16px;
+  font-size: 14px;
+}
+
+.notice-danger {
+  color: #b42318;
+  background: var(--danger-soft);
+  border-color: #fecaca;
+}
+
+.notice-warning {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: #fde68a;
 }
 
 .btn {
@@ -155,8 +251,12 @@ textarea:focus-visible {
 }
 
 .btn-icon {
-  width: 36px;
+  width: 38px;
   padding: 0;
+}
+
+.btn-sm.btn-icon {
+  width: 32px;
 }
 
 .btn-primary {
@@ -169,14 +269,12 @@ textarea:focus-visible {
   background: var(--primary-dark);
 }
 
-.btn-secondary,
 .btn-outline {
   color: var(--text);
   background: var(--surface);
   border-color: var(--border);
 }
 
-.btn-secondary:hover:not(:disabled),
 .btn-outline:hover:not(:disabled),
 .btn-ghost:hover:not(:disabled) {
   background: var(--surface-muted);
@@ -186,6 +284,10 @@ textarea:focus-visible {
   color: #fff;
   background: var(--danger);
   border-color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #b91c1c;
 }
 
 .btn-ghost {
@@ -200,7 +302,7 @@ textarea:focus-visible {
   border-radius: 999px;
   padding: 3px 9px;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   border: 1px solid var(--border-soft);
   color: var(--muted);
   background: var(--surface-muted);
@@ -234,6 +336,7 @@ textarea:focus-visible {
 .form-control {
   width: 100%;
   min-height: 40px;
+  font-size: 14px;
   border: 1px solid var(--border);
   border-radius: 7px;
   padding: 8px 11px;
@@ -255,14 +358,111 @@ textarea:focus-visible {
   margin-bottom: 6px;
   color: #344054;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
-.helper {
+.helper,
+.field-error {
   display: block;
   margin-top: 5px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.field-error {
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.select-popup {
+  position: absolute;
+  z-index: 25;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.select-popup ul {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.select-option {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.select-option.active {
+  background: var(--primary-soft);
+}
+
+.select-option[aria-selected="true"] {
+  font-weight: 600;
+}
+
+.item-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 16px;
+}
+
+.item-number {
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.item-product {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.item-remove {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
+
+.item-figure {
+  font-size: 14px;
+}
+
+.item-figure .text-xs {
+  color: var(--muted);
+}
+
+.item-figure.problem,
+.item-figure.problem .text-xs {
+  color: var(--danger);
+}
+
+.form-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  padding: 14px 16px;
+  background: rgb(255 255 255 / 0.95);
+  box-shadow: var(--shadow-md);
 }
 
 .table-shell {
@@ -280,24 +480,45 @@ textarea:focus-visible {
 }
 
 .data-table th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
   border-bottom: 1px solid var(--border);
   background: #f8fafc;
   color: #475467;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0;
+  font-size: 13px;
+  font-weight: 600;
   text-align: left;
-  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: inherit;
+}
+
+.sort-button svg {
+  opacity: 0.45;
+}
+
+.sort-button:hover,
+.sort-button.active {
+  color: var(--text);
+}
+
+.sort-button.active svg {
+  opacity: 1;
+}
+
+.is-refreshing {
+  opacity: 0.55;
+  transition: opacity 140ms ease 120ms;
 }
 
 .data-table th,
 .data-table td {
-  padding: 12px 14px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--border-soft);
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .data-table tr:last-child td {
@@ -312,7 +533,7 @@ textarea:focus-visible {
   color: var(--muted);
 }
 
-.numeric {
+.data-table .numeric {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -326,7 +547,190 @@ textarea:focus-visible {
   white-space: nowrap;
 }
 
+.chart {
+  display: flex;
+  gap: 8px;
+}
+
+.chart-axis {
+  position: relative;
+  flex: 0 0 44px;
+  height: 220px;
+  margin-top: 8px;
+}
+
+.chart-tick {
+  position: absolute;
+  right: 0;
+  transform: translateY(50%);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-plot {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 220px;
+  margin: 8px 0 26px;
+}
+
+.chart-gridline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--gridline);
+}
+
+.chart-days {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+
+.chart-day {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border-radius: 4px 4px 0 0;
+}
+
+.chart-day.active {
+  background: rgb(37 99 235 / 0.07);
+}
+
+.chart-bars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  height: 100%;
+}
+
+.chart-bar {
+  width: min(32%, 14px);
+  border-radius: 4px 4px 0 0;
+}
+
+.chart-date {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Two weeks of dates do not fit side by side, so every other one is shown. */
+.chart-day:nth-last-child(even) .chart-date {
+  display: none;
+}
+
+.chart-tooltip {
+  position: absolute;
+  z-index: 10;
+  top: 0;
+  left: calc(100% + 6px);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.chart-tooltip.to-left {
+  left: auto;
+  right: calc(100% + 6px);
+}
+
+.chart-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.chart-line-key {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.series-in {
+  background: var(--series-in);
+}
+
+.series-out {
+  background: var(--series-out);
+}
+
+.dialog-popup {
+  border-radius: 12px;
+  font-size: 15px;
+}
+
+.dialog-title {
+  font-size: 20px;
+}
+
+.dialog-actions {
+  gap: 8px;
+}
+
+/* The dialog library adds side margins, so the full width would overflow. */
+.form-control.dialog-input {
+  width: auto;
+  min-height: 90px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}
+
 @media (min-width: 1024px) {
+  .filter-grid {
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  }
+
+  .filter-grid > :first-child,
+  .filter-grid > :last-child {
+    grid-column: auto;
+  }
+
+  .item-row {
+    grid-template-columns: 1.5rem minmax(220px, 1fr) 90px 90px 120px 130px 38px;
+  }
+
+  .item-row.with-direction {
+    grid-template-columns: 1.5rem minmax(200px, 1fr) 120px 90px 90px 120px 130px 38px;
+  }
+
+  .item-number,
+  .item-remove {
+    margin-top: 25px;
+    height: 40px;
+  }
+
+  .item-product,
+  .item-remove {
+    grid-column: auto;
+    grid-row: auto;
+  }
+
+  .item-remove {
+    grid-column: -2;
+  }
+
   .sidebar {
     position: sticky;
     top: 0;
@@ -337,10 +741,6 @@ textarea:focus-visible {
   .sidebar-backdrop {
     display: none;
   }
-
-  .desktop-sidebar {
-    display: flex;
-  }
 }
 
 @media (max-width: 720px) {
@@ -348,7 +748,19 @@ textarea:focus-visible {
     padding: 16px;
   }
 
-  .topbar {
-    padding: 0 14px;
+  /* iOS zooms in on inputs with smaller text. */
+  .form-control {
+    font-size: 16px;
+  }
+
+  .chart-day .chart-date {
+    display: none;
+  }
+
+  .chart-day:nth-last-child(4n + 1) .chart-date {
+    display: block;
   }
 }
+
+/* Last, so a utility on an element wins over the classes above. */
+@tailwind utilities;

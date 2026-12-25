@@ -6,8 +6,6 @@ import (
 	"backend/internal/util"
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -40,23 +38,10 @@ func NewInboundService(
 	}
 }
 
-func (s inboundService) Index(ctx context.Context) ([]dto.InboundHeaderData, error) {
-	headers, err := s.inboundRepo.GetAllHeader(ctx)
-	if err != nil {
-		return nil, err
+func (s inboundService) Index(ctx context.Context, filter dto.TransactionFilter) (dto.PaginatedResponse[dto.InboundHeaderData], error) {
+	if err := validateDateRange(filter.StartDate, filter.EndDate); err != nil {
+		return dto.PaginatedResponse[dto.InboundHeaderData]{}, err
 	}
-	var result []dto.InboundHeaderData
-	for _, header := range headers {
-		details, err := s.inboundRepo.GetDetailsByHeaderID(ctx, header.TrxInPK)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, mapInboundHeader(header, details))
-	}
-	return result, nil
-}
-
-func (s inboundService) IndexPaginated(ctx context.Context, filter dto.ListRequest) (dto.PaginatedResponse[dto.InboundHeaderData], error) {
 	headers, total, err := s.inboundRepo.GetPaginatedHeader(ctx, filter)
 	if err != nil {
 		return dto.PaginatedResponse[dto.InboundHeaderData]{}, err
@@ -82,249 +67,184 @@ func (s inboundService) IndexPaginated(ctx context.Context, filter dto.ListReque
 }
 
 func (s inboundService) Show(ctx context.Context, id string) (dto.InboundHeaderData, error) {
-	if id == "" {
-		return dto.InboundHeaderData{}, errors.New("inbound id is required")
-	}
-	header, err := s.inboundRepo.GetHeaderByID(ctx, id)
-	if err != nil {
-		return dto.InboundHeaderData{}, err
-	}
-	if header.TrxInPK == "" {
-		return dto.InboundHeaderData{}, util.ErrNotFound
-	}
-	details, err := s.inboundRepo.GetDetailsByHeaderID(ctx, id)
+	header, details, err := s.find(ctx, id)
 	if err != nil {
 		return dto.InboundHeaderData{}, err
 	}
 	return mapInboundHeader(header, details), nil
 }
 
-func (s inboundService) Create(ctx context.Context, auth domain.AuthUser, req dto.CreateInboundRequest) error {
-	if len(req.Details) == 0 {
-		return errors.New("inbound details is required")
-	}
-	transactionDate, err := parseTransactionDate(req.TrxInDate)
+func (s inboundService) Create(ctx context.Context, auth domain.AuthUser, req dto.CreateInboundRequest) (dto.InboundHeaderData, error) {
+	header, err := s.buildHeader(ctx, req)
 	if err != nil {
-		return err
+		return dto.InboundHeaderData{}, err
 	}
-	if err := s.validateInboundMasterData(ctx, req); err != nil {
-		return err
-	}
-
-	now := time.Now()
-	headerID := uuid.NewString()
-	header := domain.InboundHeader{
-		TrxInPK:      headerID,
-		TrxInNo:      req.TrxInNo,
-		WhsID:        req.WhsID,
-		TrxInDate:    sql.NullTime{Valid: true, Time: transactionDate},
-		TrxInSupplID: req.TrxInSupplID,
-		TrxInNotes:   req.TrxInNotes,
-		Status:       domain.TrxStatusActive,
-		CreatedAt:    sql.NullTime{Valid: true, Time: now},
-		UpdatedAt:    sql.NullTime{Valid: true, Time: now},
-	}
-
-	tx, err := s.stockRepo.BeginTx(ctx)
+	details, err := s.buildDetails(ctx, header, req.Details)
 	if err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-
-	if err := s.inboundRepo.CreateHeader(ctx, tx, &header); err != nil {
-		return err
+		return dto.InboundHeaderData{}, err
 	}
 
-	for _, item := range req.Details {
-		product, err := s.productRepo.GetByID(ctx, item.TrxInDProductID)
-		if err != nil {
+	err = inTransaction(ctx, s.stockRepo, func(tx domain.Transaction) error {
+		if err := s.inboundRepo.CreateHeader(ctx, tx, &header); err != nil {
 			return err
 		}
-		totalPCS, err := calculateTotalPCS(item.TrxInDQtyDus, item.TrxInDQtyPcs, product.PcsPerDus)
-		if err != nil {
+		for index := range details {
+			if err := s.inboundRepo.CreateDetail(ctx, tx, &details[index]); err != nil {
+				return err
+			}
+		}
+		if _, err := applyStockChanges(ctx, tx, s.stockRepo, stockDocument{
+			Source:      domain.MutationInbound,
+			ID:          header.TrxInPK,
+			Number:      header.TrxInNo,
+			WarehouseID: header.WhsID,
+			At:          header.CreatedAt.Time,
+		}, inboundStockChanges(details, 1)); err != nil {
 			return err
 		}
-		detail := domain.InboundDetail{
-			TrxInDPK:        uuid.NewString(),
-			TrxInIDF:        headerID,
-			TrxInDProductID: item.TrxInDProductID,
-			TrxInDQtyDus:    item.TrxInDQtyDus,
-			TrxInDQtyPcs:    item.TrxInDQtyPcs,
-			TotalPcs:        totalPCS,
-			CreatedAt:       sql.NullTime{Valid: true, Time: now},
-			UpdatedAt:       sql.NullTime{Valid: true, Time: now},
-		}
-		if err := s.inboundRepo.CreateDetail(ctx, tx, &detail); err != nil {
-			return err
-		}
-		currentBalance, err := s.stockRepo.GetBalanceForUpdate(ctx, tx, item.TrxInDProductID, req.WhsID)
-		if err != nil {
-			return err
-		}
-		newBalance := currentBalance + totalPCS
-		if err := s.stockRepo.UpsertBalance(ctx, tx, domain.Stock{
-			ProductID:   item.TrxInDProductID,
-			WarehouseID: req.WhsID,
-			TotalPcs:    newBalance,
-		}); err != nil {
-			return err
-		}
-		if err := s.stockRepo.CreateMutation(ctx, tx, domain.StockMutation{
-			MutationPK:      uuid.NewString(),
-			MutationSource:  domain.MutationInbound,
-			ReferenceID:     headerID,
-			ReferenceNo:     req.TrxInNo,
-			WarehouseID:     req.WhsID,
-			ProductID:       item.TrxInDProductID,
-			QtyPcs:          totalPCS,
-			BalanceAfterPcs: newBalance,
-			CreatedAt:       sql.NullTime{Valid: true, Time: now},
-		}); err != nil {
-			return err
-		}
+		return s.auditService.Log(ctx, tx, auth, domain.AuditCreate, "inbound", header.TrxInPK, "Membuat barang masuk "+header.TrxInNo)
+	})
+	if err != nil {
+		return dto.InboundHeaderData{}, err
 	}
-
-	if err := s.auditService.Log(ctx, tx, auth, domain.AuditCreate, "inbound", headerID, "created inbound "+req.TrxInNo); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	committed = true
-	return nil
+	return mapInboundHeader(header, details), nil
 }
 
 func (s inboundService) Cancel(ctx context.Context, auth domain.AuthUser, req dto.CancelTransactionRequest) error {
-	if req.ID == "" {
-		return errors.New("inbound id is required")
-	}
-	header, err := s.inboundRepo.GetHeaderByID(ctx, req.ID)
+	header, details, err := s.find(ctx, req.ID)
 	if err != nil {
 		return err
-	}
-	if header.TrxInPK == "" {
-		return util.ErrNotFound
 	}
 	if header.Status == domain.TrxStatusCancelled {
-		return fmt.Errorf("%w: inbound already cancelled", util.ErrConflict)
+		return util.Conflict("Transaksi sudah dibatalkan")
 	}
-
-	details, err := s.inboundRepo.GetDetailsByHeaderID(ctx, req.ID)
+	reason, err := requireText(req.Reason, "Alasan pembatalan")
 	if err != nil {
 		return err
 	}
 
-	tx, err := s.stockRepo.BeginTx(ctx)
-	if err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-
-	now := time.Now()
-	cancelNo := header.TrxInNo + "-CANCEL"
-
-	for _, detail := range details {
-		currentBalance, err := s.stockRepo.GetBalanceForUpdate(ctx, tx, detail.TrxInDProductID, header.WhsID)
-		if err != nil {
-			return err
-		}
-		newBalance := currentBalance - detail.TotalPcs
-		if newBalance < 0 {
-			return fmt.Errorf("%w: cancelling inbound would make stock negative for product %s", util.ErrConflict, detail.TrxInDProductID)
-		}
-		if err := s.stockRepo.UpsertBalance(ctx, tx, domain.Stock{
-			ProductID:   detail.TrxInDProductID,
-			WarehouseID: header.WhsID,
-			TotalPcs:    newBalance,
-		}); err != nil {
-			return err
-		}
-		if err := s.stockRepo.CreateMutation(ctx, tx, domain.StockMutation{
-			MutationPK:      uuid.NewString(),
-			MutationSource:  domain.MutationInboundCancel,
-			ReferenceID:     header.TrxInPK,
-			ReferenceNo:     cancelNo,
-			WarehouseID:     header.WhsID,
-			ProductID:       detail.TrxInDProductID,
-			QtyPcs:          -detail.TotalPcs,
-			BalanceAfterPcs: newBalance,
-			CreatedAt:       sql.NullTime{Valid: true, Time: now},
-		}); err != nil {
-			return err
-		}
-	}
-
+	now := sql.NullTime{Valid: true, Time: time.Now()}
 	header.Status = domain.TrxStatusCancelled
-	header.CancelledAt = sql.NullTime{Valid: true, Time: now}
+	header.CancelledAt = now
 	header.CancelledBy = nullableString(auth.UserID)
-	header.CancellationReason = req.Reason
-	header.UpdatedAt = sql.NullTime{Valid: true, Time: now}
+	header.CancellationReason = reason
+	header.UpdatedAt = now
 
-	if err := s.inboundRepo.UpdateHeaderStatus(ctx, tx, &header); err != nil {
-		return err
-	}
-	if err := s.auditService.Log(ctx, tx, auth, domain.AuditCancel, "inbound", header.TrxInPK, "cancelled inbound "+header.TrxInNo); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	committed = true
-	return nil
+	return inTransaction(ctx, s.stockRepo, func(tx domain.Transaction) error {
+		// The status update comes first: it locks the header, so a concurrent
+		// cancellation fails before it touches stock.
+		if err := s.inboundRepo.UpdateHeaderStatus(ctx, tx, &header); err != nil {
+			return err
+		}
+		if _, err := applyStockChanges(ctx, tx, s.stockRepo, stockDocument{
+			Source:      domain.MutationInboundCancel,
+			ID:          header.TrxInPK,
+			Number:      header.TrxInNo,
+			WarehouseID: header.WhsID,
+			At:          now.Time,
+		}, inboundStockChanges(details, -1)); err != nil {
+			return err
+		}
+		return s.auditService.Log(ctx, tx, auth, domain.AuditCancel, "inbound", header.TrxInPK, "Membatalkan barang masuk "+header.TrxInNo+": "+reason)
+	})
 }
 
-func (s inboundService) Delete(ctx context.Context, id string) error {
-	if id == "" {
-		return errors.New("inbound id is required")
-	}
-	exist, err := s.inboundRepo.GetHeaderByID(ctx, id)
+func (s inboundService) find(ctx context.Context, id string) (domain.InboundHeader, []domain.InboundDetail, error) {
+	header, err := s.inboundRepo.GetHeaderByID(ctx, id)
 	if err != nil {
-		return err
+		return domain.InboundHeader{}, nil, err
 	}
-	if exist.TrxInPK == "" {
-		return util.ErrNotFound
+	if header.TrxInPK == "" {
+		return domain.InboundHeader{}, nil, util.NotFound("Transaksi barang masuk tidak ditemukan")
 	}
-	return s.inboundRepo.DeleteHeader(ctx, id)
+	details, err := s.inboundRepo.GetDetailsByHeaderID(ctx, id)
+	return header, details, err
 }
 
-func (s inboundService) validateInboundMasterData(ctx context.Context, req dto.CreateInboundRequest) error {
-	warehouse, err := s.warehouseRepo.GetByID(ctx, req.WhsID)
+func (s inboundService) buildHeader(ctx context.Context, req dto.CreateInboundRequest) (domain.InboundHeader, error) {
+	number, err := requireText(req.TrxInNo, "Nomor barang masuk")
 	if err != nil {
-		return err
+		return domain.InboundHeader{}, err
 	}
-	if warehouse.WarehousePK == "" {
-		return fmt.Errorf("%w: warehouse not found", util.ErrNotFound)
+	transactionDate, err := parseTransactionDate(req.TrxInDate)
+	if err != nil {
+		return domain.InboundHeader{}, err
+	}
+	warehouse, err := findWarehouse(ctx, s.warehouseRepo, req.WhsID)
+	if err != nil {
+		return domain.InboundHeader{}, err
 	}
 	supplier, err := s.supplierRepo.GetByID(ctx, req.TrxInSupplID)
 	if err != nil {
-		return err
+		return domain.InboundHeader{}, err
 	}
 	if supplier.SupplierPK == "" {
-		return fmt.Errorf("%w: supplier not found", util.ErrNotFound)
+		return domain.InboundHeader{}, util.NotFound("Pemasok tidak ditemukan")
 	}
-	for _, item := range req.Details {
-		product, err := s.productRepo.GetByID(ctx, item.TrxInDProductID)
+
+	now := sql.NullTime{Valid: true, Time: time.Now()}
+	return domain.InboundHeader{
+		TrxInPK:       uuid.NewString(),
+		TrxInNo:       number,
+		WhsID:         warehouse.WarehousePK,
+		WarehouseName: warehouse.WarehouseName,
+		TrxInDate:     sql.NullTime{Valid: true, Time: transactionDate},
+		TrxInSupplID:  supplier.SupplierPK,
+		SupplierName:  supplier.SupplierName,
+		TrxInNotes:    req.TrxInNotes,
+		Status:        domain.TrxStatusActive,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}, nil
+}
+
+func (s inboundService) buildDetails(ctx context.Context, header domain.InboundHeader, items []dto.CreateInboundDetailRequest) ([]domain.InboundDetail, error) {
+	if len(items) == 0 {
+		return nil, util.Invalid("Transaksi harus memiliki minimal satu item")
+	}
+	productIDs := make([]string, 0, len(items))
+	for _, item := range items {
+		productIDs = append(productIDs, item.TrxInDProductID)
+	}
+	products, err := findProducts(ctx, s.productRepo, productIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	details := make([]domain.InboundDetail, 0, len(items))
+	for _, item := range items {
+		product := products[item.TrxInDProductID]
+		totalPCS, err := calculateTotalPCS(item.TrxInDQtyDus, item.TrxInDQtyPcs, product.PcsPerDus)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if product.ProductPK == "" {
-			return fmt.Errorf("%w: product not found", util.ErrNotFound)
-		}
-		if _, err := calculateTotalPCS(item.TrxInDQtyDus, item.TrxInDQtyPcs, product.PcsPerDus); err != nil {
-			return err
-		}
+		details = append(details, domain.InboundDetail{
+			TrxInDPK:        uuid.NewString(),
+			TrxInIDF:        header.TrxInPK,
+			TrxInDProductID: product.ProductPK,
+			ProductSKU:      product.SKU,
+			ProductName:     product.ProductName,
+			PcsPerDus:       product.PcsPerDus,
+			TrxInDQtyDus:    item.TrxInDQtyDus,
+			TrxInDQtyPcs:    item.TrxInDQtyPcs,
+			TotalPcs:        totalPCS,
+			CreatedAt:       header.CreatedAt,
+			UpdatedAt:       header.UpdatedAt,
+		})
 	}
-	return nil
+	return details, nil
+}
+
+func inboundStockChanges(details []domain.InboundDetail, direction int) []stockChange {
+	changes := make([]stockChange, 0, len(details))
+	for _, detail := range details {
+		changes = append(changes, stockChange{
+			ProductID:    detail.TrxInDProductID,
+			ProductLabel: productLabel(detail.ProductSKU, detail.ProductName),
+			DeltaPcs:     direction * detail.TotalPcs,
+		})
+	}
+	return changes
 }
 
 func mapInboundHeader(header domain.InboundHeader, details []domain.InboundDetail) dto.InboundHeaderData {
@@ -340,8 +260,8 @@ func mapInboundHeader(header domain.InboundHeader, details []domain.InboundDetai
 			TrxInDQtyDus:    detail.TrxInDQtyDus,
 			TrxInDQtyPcs:    detail.TrxInDQtyPcs,
 			TotalPcs:        detail.TotalPcs,
-			CreatedAt:       detail.CreatedAt,
-			UpdatedAt:       detail.UpdatedAt,
+			CreatedAt:       dto.Timestamp(detail.CreatedAt),
+			UpdatedAt:       dto.Timestamp(detail.UpdatedAt),
 		})
 	}
 	return dto.InboundHeaderData{
@@ -349,14 +269,15 @@ func mapInboundHeader(header domain.InboundHeader, details []domain.InboundDetai
 		TrxInNo:            header.TrxInNo,
 		WhsID:              header.WhsID,
 		WarehouseName:      header.WarehouseName,
-		TrxInDate:          header.TrxInDate,
+		TrxInDate:          dto.Date(header.TrxInDate),
 		TrxInSupplID:       header.TrxInSupplID,
 		SupplierName:       header.SupplierName,
 		TrxInNotes:         header.TrxInNotes,
 		Status:             header.Status,
 		CancellationReason: header.CancellationReason,
-		CreatedAt:          header.CreatedAt,
-		UpdatedAt:          header.UpdatedAt,
+		CancelledAt:        dto.Timestamp(header.CancelledAt),
+		CreatedAt:          dto.Timestamp(header.CreatedAt),
+		UpdatedAt:          dto.Timestamp(header.UpdatedAt),
 		Details:            detailData,
 	}
 }

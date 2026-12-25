@@ -12,26 +12,14 @@ type warehouseApi struct {
 	warehouseService domain.WarehouseService
 }
 
-func NewWarehouse(app *fiber.App, warehouseService domain.WarehouseService, jwtSecret string) {
+func NewWarehouse(app *fiber.App, warehouseService domain.WarehouseService) {
 	w := warehouseApi{warehouseService: warehouseService}
 
 	app.Get("/api/warehouses", w.Index)
 	app.Get("/api/warehouses/:id", w.Show)
-	app.Post("/api/warehouses",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		w.Create,
-	)
-	app.Put("/api/warehouses/:id",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		w.Update,
-	)
-	app.Delete("/api/warehouses/:id",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		w.Delete,
-	)
+	app.Post("/api/warehouses", managersOnly, w.Create)
+	app.Put("/api/warehouses/:id", managersOnly, w.Update)
+	app.Delete("/api/warehouses/:id", managersOnly, w.Delete)
 }
 
 func (w warehouseApi) Index(ctx *fiber.Ctx) error {
@@ -51,7 +39,7 @@ func (w warehouseApi) Create(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.CreateWarehouseRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 
@@ -69,7 +57,7 @@ func (w warehouseApi) Update(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.UpdateWarehouseRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 

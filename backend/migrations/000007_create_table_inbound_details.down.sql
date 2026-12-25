@@ -1,1 +1,1 @@
-DROP TABLE IF EXISTS inbound_headers;
+DROP TABLE IF EXISTS inbound_details;

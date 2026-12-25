@@ -1,0 +1,10 @@
+# Local deployment credentials; example templates remain versioned.
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Local verification output and database backups.
+.verification/
+backups/
+*.dump

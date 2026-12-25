@@ -1,96 +1,109 @@
-import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Boxes, Package, Plus, Warehouse } from "lucide-react";
+import { AlertTriangle, Boxes, Package, PackageMinus, PackagePlus, Warehouse } from "lucide-react";
+import { StatusBadge, StockStatusBadge } from "../components/Badge";
+import Button from "../components/Button";
+import Card from "../components/Card";
 import DataTable from "../components/DataTable";
+import ErrorState from "../components/ErrorState";
+import LoadingSkeleton from "../components/LoadingSkeleton";
+import MovementChart from "../components/MovementChart";
 import PageHeader from "../components/PageHeader";
 import StatCard from "../components/StatCard";
-import Card from "../components/Card";
-import SelectInput from "../components/SelectInput";
-import Button from "../components/Button";
-import { StatusBadge } from "../components/Badge";
-import { getStock } from "../services/stockApi";
-import { getProducts, getWarehouses } from "../services/masterApi";
-import { canManageInventoryTransactions } from "../utils/roles";
+import useResource from "../hooks/useResource";
+import { getDashboard } from "../services/dashboardApi";
+import { formatDate, formatNumber } from "../utils/format";
+
+// The stock report, emptiest products first.
+const RESTOCK_PATH = "/stock?sortBy=totalPcs";
+
+const lowStockColumns = [
+  {
+    key: "productName",
+    header: "Produk",
+    render: (row) => (
+      <>
+        <Link to={`/stock/products?productId=${row.productId}`} className="link">{row.productName}</Link>
+        <div className="text-xs text-muted">{row.productSku}</div>
+      </>
+    ),
+  },
+  { key: "totalPcs", header: "Stok", align: "right", render: (row) => formatNumber(row.totalPcs) },
+  { key: "minStockPcs", header: "Minimum", align: "right", render: (row) => formatNumber(row.minStockPcs) },
+  { key: "status", header: "Status", render: (row) => <StockStatusBadge value={row.totalPcs > 0 ? "LOW" : "EMPTY"} /> },
+];
+
+const recentColumns = ({ path, idKey, noKey, dateKey, partnerKey, partnerLabel }) => [
+  { key: noKey, header: "Nomor", render: (row) => <Link to={`${path}/${row[idKey]}`} className="link whitespace-nowrap">{row[noKey]}</Link> },
+  { key: dateKey, header: "Tanggal", render: (row) => formatDate(row[dateKey]) },
+  { key: partnerKey, header: partnerLabel },
+  { key: "status", header: "Status", render: (row) => <StatusBadge value={row.status} /> },
+];
+
+const recentInboundColumns = recentColumns({
+  path: "/inbound", idKey: "trxInPK", noKey: "trxInNo", dateKey: "trxInDate", partnerKey: "supplierName", partnerLabel: "Pemasok",
+});
+const recentOutboundColumns = recentColumns({
+  path: "/outbound", idKey: "trxOutPK", noKey: "trxOutNo", dateKey: "trxOutDate", partnerKey: "customerName", partnerLabel: "Pelanggan",
+});
+
+const seeAll = (to) => <Button to={to} variant="outline" size="sm">Lihat semua</Button>;
+
+function Summary({ totals, lowStock, movement, recentInbound, recentOutbound }) {
+  const needsRestock = totals.lowStock + totals.emptyStock;
+
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <StatCard label="Total stok" value={`${formatNumber(totals.stockPcs)} pcs`} helper="Di semua gudang" icon={Boxes} to="/stock" />
+        <StatCard
+          label="Perlu diisi ulang"
+          value={`${formatNumber(needsRestock)} produk`}
+          helper={`${formatNumber(totals.lowStock)} menipis, ${formatNumber(totals.emptyStock)} habis`}
+          icon={AlertTriangle}
+          tone={needsRestock > 0 ? "warning" : "success"}
+          to={RESTOCK_PATH}
+        />
+        <StatCard label="Produk" value={formatNumber(totals.products)} helper={`${formatNumber(totals.suppliers)} pemasok, ${formatNumber(totals.customers)} pelanggan`} icon={Package} to="/products" />
+        <StatCard label="Gudang" value={formatNumber(totals.warehouses)} helper="Lokasi penyimpanan" icon={Warehouse} to="/warehouses" />
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-5">
+        <div className="min-w-0 xl:col-span-3"><MovementChart days={movement} /></div>
+        <Card title="Stok menipis dan habis" subtitle="Diurutkan dari yang paling mendesak." actions={seeAll(RESTOCK_PATH)} className="min-w-0 xl:col-span-2">
+          <DataTable columns={lowStockColumns} rows={lowStock} rowKey="productId" emptyMessage="Semua stok aman." />
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+        <Card title="Barang masuk terbaru" actions={seeAll("/inbound")} className="min-w-0">
+          <DataTable columns={recentInboundColumns} rows={recentInbound} rowKey="trxInPK" emptyMessage="Belum ada barang masuk." />
+        </Card>
+        <Card title="Barang keluar terbaru" actions={seeAll("/outbound")} className="min-w-0">
+          <DataTable columns={recentOutboundColumns} rows={recentOutbound} rowKey="trxOutPK" emptyMessage="Belum ada barang keluar." />
+        </Card>
+      </div>
+    </>
+  );
+}
 
 export default function Dashboard() {
-    const [stock, setStock] = useState([]);
-    const [products, setProducts] = useState([]);
-    const [warehouses, setWarehouses] = useState([]);
-    const [filterWarehouse, setFilterWarehouse] = useState("");
-    const [loading, setLoading] = useState(false);
-    const canCreateInbound = canManageInventoryTransactions();
+  const { data, error, reload } = useResource(getDashboard);
 
-    useEffect(() => {
-        getWarehouses().then(data => setWarehouses(data));
-        getProducts().then(data => setProducts(data)).catch(() => setProducts([]));
-    }, []);
-
-    useEffect(() => {
-        setLoading(true);
-        getStock(filterWarehouse).then(data => setStock(data)).finally(() => setLoading(false));
-    }, [filterWarehouse]);
-
-    const totalPcs = stock.reduce((total, row) => total + (Number(row.totalPcs) || 0), 0);
-    const lowOrEmptyStock = stock.filter((row) => Number(row.totalPcs || 0) <= 0).length;
-    const columns = [
-        {
-            key: "product",
-            header: "Produk",
-            render: (row) => (
-                <div>
-                    <div className="font-semibold text-gray-900">{row.productName || row.productId || "-"}</div>
-                    <div className="text-xs text-muted">{row.productSku || row.sku || "-"}</div>
-                </div>
-            ),
-        },
-        { key: "warehouseName", header: "Gudang", render: (row) => row.warehouseName || row.warehouseId || "-", },
-        { key: "qtyDus", header: "Qty Dus", align: "right" },
-        { key: "qtyPcs", header: "Qty Pcs", align: "right" },
-        { key: "totalPcs", header: "Total PCS", align: "right" },
-        { key: "status", header: "Status", render: (row) => <StatusBadge value={Number(row.totalPcs || 0) <= 0 ? "EMPTY" : "ACTIVE"} /> },
-    ];
-
-    return (
-        <div className="page-stack">
-            <PageHeader
-                title="Dasbor"
-                subtitle="Ringkasan stok berdasarkan data operasional Gudangin."
-                actions={canCreateInbound ? (
-                    <Link to="/inbound/create">
-                        <Button type="button" icon={Plus}>Buat Barang Masuk</Button>
-                    </Link>
-                ) : null}
-            />
-
-            <Card>
-                <div className="max-w-xs">
-                    <SelectInput label="Filter gudang" value={filterWarehouse} onChange={(e) => setFilterWarehouse(e.target.value)}>
-                        <option value="">Semua Gudang</option>
-                        {warehouses.map(w => (
-                            <option key={w.warehousePK} value={w.warehousePK}>
-                                {w.warehouseName}
-                            </option>
-                        ))}
-                    </SelectInput>
-                </div>
-            </Card>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <StatCard label="Total Produk" value={products.length} helper="Dari master produk" icon={Package} />
-                <StatCard label="Total Stok PCS" value={totalPcs.toLocaleString("id-ID")} helper="Berdasarkan filter aktif" icon={Boxes} />
-                <StatCard label="Total Gudang" value={warehouses.length} helper="Dari master gudang" icon={Warehouse} />
-                <StatCard label="Stok Rendah/Kosong" value={lowOrEmptyStock} helper="Baris stok dengan total PCS 0" icon={Boxes} />
-            </div>
-
-            <Card padded={false}>
-                <div className="border-b px-4 py-3">
-                    <h2 className="font-semibold text-gray-900">Overview Stok</h2>
-                    <p className="text-sm text-muted">SKU, produk, gudang, dus, pcs, dan total pcs.</p>
-                </div>
-                <div className="p-4">
-                    <DataTable columns={columns} rows={stock} rowKey="stockId" loading={loading} emptyMessage="Belum ada data stok" />
-                </div>
-            </Card>
-        </div>
-    );
+  return (
+    <div className="page-stack">
+      <PageHeader
+        title="Dasbor"
+        subtitle="Kondisi stok dan transaksi terbaru di semua gudang."
+        actions={(
+          <>
+            <Button to="/outbound/create" variant="outline" icon={PackageMinus}>Barang Keluar</Button>
+            <Button to="/inbound/create" icon={PackagePlus}>Barang Masuk</Button>
+          </>
+        )}
+      />
+      {error ? <ErrorState message={error} onRetry={reload} /> : null}
+      {data ? <Summary {...data} /> : null}
+      {!data && !error ? <Card><LoadingSkeleton rows={8} /></Card> : null}
+    </div>
+  );
 }

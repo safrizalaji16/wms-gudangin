@@ -14,71 +14,60 @@ type customerRepository struct {
 }
 
 func NewCustomer(con *sql.DB) domain.CustomerRepository {
-	return &customerRepository{
-		db: goqu.New("default", con),
-	}
+	return &customerRepository{db: goqu.New(goquDialect, con)}
 }
 
-func (c customerRepository) GetAll(ctx context.Context, filter dto.ListRequest) ([]domain.Customer, int, error) {
-	dataset := c.db.From("customers").Order(goqu.C("customer_name").Asc())
-	countDataset := c.db.From("customers")
+var customerSortColumns = map[string]string{
+	"customerName": "customer_name",
+	"updatedAt":    "updated_at",
+}
 
+func (r customerRepository) GetAll(ctx context.Context, filter dto.ListRequest) ([]domain.Customer, int, error) {
+	dataset := r.db.From("customers")
 	if filter.Search != "" {
-		condition := goqu.C("customer_name").ILike("%" + filter.Search + "%")
-		dataset = dataset.Where(condition)
-		countDataset = countDataset.Where(condition)
+		dataset = dataset.Where(matchesAny(filter.Search, "customer_name"))
 	}
 
-	var total int
-	_, err := countDataset.Select(goqu.COUNT("*")).Executor().ScanValContext(ctx, &total)
+	total, err := countRows(ctx, dataset)
 	if err != nil {
 		return nil, 0, err
 	}
 
-	if filter.HasPagination() {
-		offset := uint((filter.Page - 1) * filter.Limit)
-		dataset = dataset.Limit(uint(filter.Limit)).Offset(offset)
-	}
-
+	dataset = sortRows(dataset, filter, customerSortColumns, goqu.I("customer_name").Asc(), "customer_pk")
 	var result []domain.Customer
-	err = dataset.ScanStructsContext(ctx, &result)
-	return result, total, err
+	err = paginate(dataset, filter.Page, filter.Limit).ScanStructsContext(ctx, &result)
+	return result, total, translateError(err)
 }
 
-func (c customerRepository) GetByID(ctx context.Context, id string) (result domain.Customer, err error) {
-	dataset := c.db.From("customers").Where(goqu.C("customer_pk").Eq(id))
-	_, err = dataset.ScanStructContext(ctx, &result)
-	return
-}
-
-func (c customerRepository) Create(ctx context.Context, customer *domain.Customer) (domain.Customer, error) {
+func (r customerRepository) GetByID(ctx context.Context, id string) (domain.Customer, error) {
 	var result domain.Customer
+	_, err := r.db.From("customers").Where(goqu.C("customer_pk").Eq(id)).ScanStructContext(ctx, &result)
+	return result, translateError(err)
+}
 
-	ds := c.db.Insert("customers").
-		Rows(customer).
-		Returning(
-			goqu.C("customer_pk"),
-			goqu.C("customer_name"),
-			goqu.C("created_at"),
-			goqu.C("updated_at"),
-		)
-
-	_, err := ds.Executor().ScanStructContext(ctx, &result)
+func (r customerRepository) Create(ctx context.Context, tx domain.Transaction, customer *domain.Customer) error {
+	db, err := goquTransaction(tx)
 	if err != nil {
-		return domain.Customer{}, err
+		return err
 	}
-
-	return result, nil
+	_, err = db.Insert("customers").Rows(customer).Executor().ExecContext(ctx)
+	return translateError(err)
 }
 
-func (c customerRepository) Update(ctx context.Context, customer *domain.Customer) error {
-	exceutor := c.db.Update("customers").Set(customer).Where(goqu.C("customer_pk").Eq(customer.CustomerPK)).Executor()
-	_, err := exceutor.ExecContext(ctx)
-	return err
+func (r customerRepository) Update(ctx context.Context, tx domain.Transaction, customer *domain.Customer) error {
+	db, err := goquTransaction(tx)
+	if err != nil {
+		return err
+	}
+	_, err = db.Update("customers").Set(customer).Where(goqu.C("customer_pk").Eq(customer.CustomerPK)).Executor().ExecContext(ctx)
+	return translateError(err)
 }
 
-func (c customerRepository) Delete(ctx context.Context, id string) error {
-	executor := c.db.Delete("customers").Where(goqu.C("customer_pk").Eq(id)).Executor()
-	_, err := executor.ExecContext(ctx)
-	return err
+func (r customerRepository) Delete(ctx context.Context, tx domain.Transaction, id string) error {
+	db, err := goquTransaction(tx)
+	if err != nil {
+		return err
+	}
+	_, err = db.Delete("customers").Where(goqu.C("customer_pk").Eq(id)).Executor().ExecContext(ctx)
+	return translateError(err)
 }

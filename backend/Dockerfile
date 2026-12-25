@@ -1,22 +1,23 @@
-FROM golang:1.25-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 WORKDIR /src
-RUN apk add --no-cache git ca-certificates
 
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/gudangin ./main.go
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/gudangin . && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/create-owner ./cmd/create-owner
 
 FROM alpine:3.22
 
-RUN apk add --no-cache ca-certificates wget && \
-    addgroup -S gudangin && \
+# The base image already has the wget of the health check and the CA certificates.
+RUN addgroup -S gudangin && \
     adduser -S -G gudangin -H -h /app gudangin
 
 WORKDIR /app
-COPY --from=builder /out/gudangin /app/gudangin
+COPY --from=builder /out/ /app/
 
 USER gudangin
 EXPOSE 3000

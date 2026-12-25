@@ -6,6 +6,8 @@ import (
 	"database/sql"
 )
 
+const OpnameStatusReconciled = "RECONCILED"
+
 type StockOpname struct {
 	OpnamePK       string         `db:"opname_pk"`
 	OpnameNo       string         `db:"opname_no"`

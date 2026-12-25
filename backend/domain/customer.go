@@ -16,9 +16,9 @@ type Customer struct {
 type CustomerRepository interface {
 	GetAll(ctx context.Context, filter dto.ListRequest) ([]Customer, int, error)
 	GetByID(ctx context.Context, id string) (Customer, error)
-	Create(ctx context.Context, customer *Customer) (Customer, error)
-	Update(ctx context.Context, customer *Customer) error
-	Delete(ctx context.Context, id string) error
+	Create(ctx context.Context, tx Transaction, customer *Customer) error
+	Update(ctx context.Context, tx Transaction, customer *Customer) error
+	Delete(ctx context.Context, tx Transaction, id string) error
 }
 
 type CustomerService interface {

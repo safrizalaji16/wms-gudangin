@@ -12,46 +12,22 @@ type inboundApi struct {
 	inboundService domain.InboundService
 }
 
-func NewInbound(app *fiber.App, inboundService domain.InboundService, jwtSecret string) {
+func NewInbound(app *fiber.App, inboundService domain.InboundService) {
 	ia := inboundApi{inboundService: inboundService}
-
 	app.Get("/api/inbound", ia.Index)
 	app.Get("/api/inbound/:id", ia.Show)
-	app.Post("/api/inbound",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin, domain.RoleWarehouseStaff),
-		ia.Create,
-	)
-	app.Delete("/api/inbound/:id",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		ia.Delete,
-	)
-	app.Post("/api/inbound/:id/cancel",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		ia.Cancel,
-	)
+	app.Post("/api/inbound", operatorsOnly, ia.Create)
+	app.Post("/api/inbound/:id/cancel", managersOnly, ia.Cancel)
 }
 
 func (ia inboundApi) Index(ctx *fiber.Ctx) error {
 	c, cancel := requestContext(ctx)
 	defer cancel()
 
-	filter := listRequest(ctx)
-	if filter.HasPagination() {
-		res, err := ia.inboundService.IndexPaginated(c, filter)
-		if err != nil {
-			return errorResponse(ctx, err)
-		}
-		return ctx.JSON(dto.CreateResponseSuccess(res))
-	}
-
-	res, err := ia.inboundService.Index(c)
+	res, err := ia.inboundService.Index(c, transactionFilter(ctx))
 	if err != nil {
 		return errorResponse(ctx, err)
 	}
-
 	return ctx.JSON(dto.CreateResponseSuccess(res))
 }
 
@@ -59,13 +35,10 @@ func (ia inboundApi) Show(ctx *fiber.Ctx) error {
 	c, cancel := requestContext(ctx)
 	defer cancel()
 
-	id := ctx.Params("id")
-
-	res, err := ia.inboundService.Show(c, id)
+	res, err := ia.inboundService.Show(c, ctx.Params("id"))
 	if err != nil {
 		return errorResponse(ctx, err)
 	}
-
 	return ctx.JSON(dto.CreateResponseSuccess(res))
 }
 
@@ -74,52 +47,29 @@ func (ia inboundApi) Create(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.CreateInboundRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 
-	err := ia.inboundService.Create(c, currentUser(ctx), req)
+	res, err := ia.inboundService.Create(c, currentUser(ctx), req)
 	if err != nil {
 		return errorResponse(ctx, err)
 	}
-
-	return ctx.Status(http.StatusCreated).JSON(dto.CreateResponseSuccess(""))
+	return ctx.Status(http.StatusCreated).JSON(dto.CreateResponseSuccess(res))
 }
 
 func (ia inboundApi) Cancel(ctx *fiber.Ctx) error {
 	c, cancel := requestContext(ctx)
 	defer cancel()
 
-	id := ctx.Params("id")
-
-	var body struct {
-		Reason string `json:"reason"`
-	}
-	_ = ctx.BodyParser(&body)
-
-	req := dto.CancelTransactionRequest{
-		ID:     id,
-		Reason: body.Reason,
+	var req dto.CancelTransactionRequest
+	if valid, err := validateRequest(ctx, &req); !valid {
+		return err
 	}
 
-	err := ia.inboundService.Cancel(c, currentUser(ctx), req)
-	if err != nil {
+	req.ID = ctx.Params("id")
+	if err := ia.inboundService.Cancel(c, currentUser(ctx), req); err != nil {
 		return errorResponse(ctx, err)
 	}
-
-	return ctx.Status(http.StatusOK).JSON(dto.CreateResponseSuccess(""))
-}
-
-func (ia inboundApi) Delete(ctx *fiber.Ctx) error {
-	c, cancel := requestContext(ctx)
-	defer cancel()
-
-	id := ctx.Params("id")
-
-	err := ia.inboundService.Delete(c, id)
-	if err != nil {
-		return errorResponse(ctx, err)
-	}
-
-	return ctx.SendStatus(http.StatusNoContent)
+	return ctx.JSON(dto.CreateResponseSuccess(""))
 }

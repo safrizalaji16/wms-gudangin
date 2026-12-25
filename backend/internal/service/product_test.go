@@ -27,6 +27,16 @@ func (r *productServiceTestRepository) GetByID(ctx context.Context, id string) (
 	return r.products[id], nil
 }
 
+func (r *productServiceTestRepository) GetByIDs(ctx context.Context, ids []string) ([]domain.Product, error) {
+	var result []domain.Product
+	for _, id := range ids {
+		if product, ok := r.products[id]; ok {
+			result = append(result, product)
+		}
+	}
+	return result, nil
+}
+
 func (r *productServiceTestRepository) GetBySKU(ctx context.Context, sku string) (domain.Product, error) {
 	for _, product := range r.products {
 		if product.SKU == sku {
@@ -36,32 +46,32 @@ func (r *productServiceTestRepository) GetBySKU(ctx context.Context, sku string)
 	return domain.Product{}, nil
 }
 
-func (r *productServiceTestRepository) Create(ctx context.Context, product *domain.Product) (domain.Product, error) {
+func (r *productServiceTestRepository) Create(ctx context.Context, _ domain.Transaction, product *domain.Product) error {
 	if r.products == nil {
 		r.products = map[string]domain.Product{}
 	}
 	r.products[product.ProductPK] = *product
-	return *product, nil
+	return nil
 }
 
-func (r *productServiceTestRepository) Update(ctx context.Context, product *domain.Product) error {
+func (r *productServiceTestRepository) Update(ctx context.Context, _ domain.Transaction, product *domain.Product) error {
 	r.products[product.ProductPK] = *product
 	return nil
 }
 
-func (r *productServiceTestRepository) Delete(ctx context.Context, id string) error {
+func (r *productServiceTestRepository) Delete(ctx context.Context, _ domain.Transaction, id string) error {
 	delete(r.products, id)
 	return nil
 }
 
 func TestProductCreateRequiresSKU(t *testing.T) {
-	service := NewProduct(&productServiceTestRepository{}, &noopAuditService{})
+	service := NewProduct(&productServiceTestRepository{}, &fakeTransactionManager{}, &noopAuditService{})
 
 	_, err := service.Create(context.Background(), domain.AuthUser{}, dto.CreateProductRequest{
 		ProductName: "Product",
 		PcsPerDus:   12,
 	})
-	if err == nil || err.Error() != "product sku is required" {
+	if !errors.Is(err, util.ErrInvalid) || err.Error() != "SKU produk wajib diisi" {
 		t.Fatalf("expected sku required error, got %v", err)
 	}
 }
@@ -70,7 +80,7 @@ func TestProductCreateRejectsDuplicateSKU(t *testing.T) {
 	repo := &productServiceTestRepository{products: map[string]domain.Product{
 		"product-1": {ProductPK: "product-1", SKU: "SKU-001", ProductName: "Existing"},
 	}}
-	service := NewProduct(repo, &noopAuditService{})
+	service := NewProduct(repo, &fakeTransactionManager{}, &noopAuditService{})
 
 	_, err := service.Create(context.Background(), domain.AuthUser{}, dto.CreateProductRequest{
 		SKU:         "SKU-001",
@@ -86,7 +96,7 @@ func TestProductSearchPassesSKUQueryToRepository(t *testing.T) {
 	repo := &productServiceTestRepository{products: map[string]domain.Product{
 		"product-1": {ProductPK: "product-1", SKU: "ABC-001", ProductName: "Product"},
 	}}
-	service := NewProduct(repo, &noopAuditService{})
+	service := NewProduct(repo, &fakeTransactionManager{}, &noopAuditService{})
 
 	_, _, err := service.Index(context.Background(), dto.ListRequest{Search: "ABC"})
 	if err != nil {

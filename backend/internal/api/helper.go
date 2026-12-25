@@ -6,8 +6,8 @@ import (
 	"backend/internal/util"
 	"context"
 	"errors"
+	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -28,85 +28,153 @@ func requestContext(ctx *fiber.Ctx) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx.Context(), requestTimeout)
 }
 
-func listRequest(ctx *fiber.Ctx) dto.ListRequest {
-	page, _ := strconv.Atoi(ctx.Query("page"))
-	limit, _ := strconv.Atoi(ctx.Query("limit"))
+func queryText(ctx *fiber.Ctx, name string) string {
+	return strings.TrimSpace(ctx.Query(name))
+}
 
-	if page < 0 {
-		page = 1
+// listRequest reads the search, sort and page parameters. Pagination is
+// optional: without page and limit the caller gets every row.
+func listRequest(ctx *fiber.Ctx) dto.ListRequest {
+	request := dto.ListRequest{
+		Search:  queryText(ctx, "search"),
+		SortBy:  queryText(ctx, "sortBy"),
+		SortDir: strings.ToLower(queryText(ctx, "sortDir")),
 	}
-	if limit < 0 {
+	if ctx.Query("page") != "" || ctx.Query("limit") != "" {
+		request.Page, request.Limit = pageAndLimit(ctx)
+	}
+	return request
+}
+
+// pagedListRequest is listRequest for data that grows without bound, so it
+// always returns one page.
+func pagedListRequest(ctx *fiber.Ctx) dto.ListRequest {
+	request := listRequest(ctx)
+	request.Page, request.Limit = pageAndLimit(ctx)
+	return request
+}
+
+func pageAndLimit(ctx *fiber.Ctx) (int, int) {
+	page := max(ctx.QueryInt("page", 1), 1)
+	limit := ctx.QueryInt("limit", defaultPageLimit)
+	if limit < 1 {
 		limit = defaultPageLimit
 	}
-	if limit > maxPageLimit {
-		limit = maxPageLimit
-	}
+	return page, min(limit, maxPageLimit)
+}
 
-	return dto.ListRequest{
-		Search: strings.TrimSpace(ctx.Query("search")),
-		Page:   page,
-		Limit:  limit,
+func transactionFilter(ctx *fiber.Ctx) dto.TransactionFilter {
+	return dto.TransactionFilter{
+		ListRequest: pagedListRequest(ctx),
+		WarehouseID: queryText(ctx, "warehouseId"),
+		Status:      strings.ToUpper(queryText(ctx, "status")),
+		StartDate:   queryText(ctx, "startDate"),
+		EndDate:     queryText(ctx, "endDate"),
 	}
 }
 
 func historyFilter(ctx *fiber.Ctx) dto.HistoryFilter {
-	page, _ := strconv.Atoi(ctx.Query("page"))
-	limit, _ := strconv.Atoi(ctx.Query("limit"))
-	if page < 0 {
-		page = 1
-	}
-	if limit < 0 {
-		limit = defaultPageLimit
-	}
-	if limit > maxPageLimit {
-		limit = maxPageLimit
-	}
+	page, limit := pageAndLimit(ctx)
 	return dto.HistoryFilter{
 		Page:        page,
 		Limit:       limit,
-		WarehouseID: strings.TrimSpace(ctx.Query("warehouseId")),
-		StartDate:   strings.TrimSpace(ctx.Query("startDate")),
-		EndDate:     strings.TrimSpace(ctx.Query("endDate")),
+		Search:      queryText(ctx, "search"),
+		WarehouseID: queryText(ctx, "warehouseId"),
+		StartDate:   queryText(ctx, "startDate"),
+		EndDate:     queryText(ctx, "endDate"),
 	}
 }
 
-func validateRequest[T any](ctx *fiber.Ctx, req *T) error {
+func stockFilter(ctx *fiber.Ctx) dto.StockFilter {
+	return dto.StockFilter{
+		ListRequest: listRequest(ctx),
+		WarehouseID: queryText(ctx, "warehouseId"),
+		ProductID:   queryText(ctx, "productId"),
+	}
+}
+
+func stockMutationFilter(ctx *fiber.Ctx) dto.StockMutationFilter {
+	page, limit := pageAndLimit(ctx)
+	return dto.StockMutationFilter{
+		Source:      queryText(ctx, "source"),
+		ProductID:   queryText(ctx, "productId"),
+		WarehouseID: queryText(ctx, "warehouseId"),
+		StartDate:   queryText(ctx, "startDate"),
+		EndDate:     queryText(ctx, "endDate"),
+		Page:        page,
+		Limit:       limit,
+	}
+}
+
+// validateRequest parses and validates the body. When it returns false the 400
+// response has already been written and the handler must return err.
+func validateRequest[T any](ctx *fiber.Ctx, req *T) (bool, error) {
 	if err := ctx.BodyParser(req); err != nil {
-		return ctx.Status(http.StatusBadRequest).JSON(dto.CreateResponseError(err.Error()))
+		return false, ctx.Status(http.StatusBadRequest).JSON(dto.CreateResponseError("Isi permintaan tidak dapat dibaca"))
 	}
 
 	fails := util.Validate(*req)
 	if len(fails) > 0 {
-		return ctx.Status(http.StatusBadRequest).
-			JSON(dto.CreateResponseErrorData("Validation failed", fails))
+		return false, ctx.Status(http.StatusBadRequest).
+			JSON(dto.CreateResponseErrorData("Data yang dikirim belum valid", fails))
 	}
 
-	return nil
+	return true, nil
 }
 
-func errorResponse(ctx *fiber.Ctx, err error) error {
-	status := http.StatusInternalServerError
-	message := err.Error()
+var errorStatuses = []struct {
+	kind   error
+	status int
+}{
+	{util.ErrInvalid, http.StatusBadRequest},
+	{util.ErrUnauthorized, http.StatusUnauthorized},
+	{util.ErrForbidden, http.StatusForbidden},
+	{util.ErrNotFound, http.StatusNotFound},
+	{util.ErrConflict, http.StatusConflict},
+}
 
-	if errors.Is(err, util.ErrNotFound) {
-		status = http.StatusNotFound
-	} else if errors.Is(err, util.ErrConflict) {
-		status = http.StatusConflict
-	} else if errors.Is(err, util.ErrUnauthorized) {
-		status = http.StatusUnauthorized
-	} else if errors.Is(err, util.ErrForbidden) {
-		status = http.StatusForbidden
-	} else if strings.Contains(strings.ToLower(message), "is required") {
-		status = http.StatusBadRequest
+// errorResponse maps known error kinds to their status. Everything else is
+// logged and answered with a generic message, so internals never leak.
+func errorResponse(ctx *fiber.Ctx, err error) error {
+	for _, known := range errorStatuses {
+		if errors.Is(err, known.kind) {
+			return ctx.Status(known.status).JSON(dto.CreateResponseError(err.Error()))
+		}
 	}
 
-	return ctx.Status(status).JSON(dto.CreateResponseError(message))
+	log.Printf("request failed: requestId=%v method=%s path=%s error=%v", ctx.Locals("requestid"), ctx.Method(), ctx.Path(), err)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return ctx.Status(http.StatusGatewayTimeout).JSON(dto.CreateResponseError("Permintaan terlalu lama diproses, silakan coba lagi"))
+	}
+	return ctx.Status(http.StatusInternalServerError).JSON(dto.CreateResponseError("Terjadi kesalahan pada server"))
+}
+
+var fiberErrorMessages = map[int]string{
+	http.StatusNotFound:              "Endpoint tidak ditemukan",
+	http.StatusMethodNotAllowed:      "Metode tidak didukung untuk endpoint ini",
+	http.StatusRequestEntityTooLarge: "Ukuran permintaan terlalu besar",
+}
+
+// ErrorHandler answers errors raised by Fiber itself, such as unknown routes,
+// in the standard error format.
+func ErrorHandler(ctx *fiber.Ctx, err error) error {
+	var fiberError *fiber.Error
+	if !errors.As(err, &fiberError) || fiberError.Code >= http.StatusInternalServerError {
+		return errorResponse(ctx, err)
+	}
+	message, ok := fiberErrorMessages[fiberError.Code]
+	if !ok {
+		message = http.StatusText(fiberError.Code)
+	}
+	return ctx.Status(fiberError.Code).JSON(dto.CreateResponseError(message))
 }
 
 func listResponse[T any](ctx *fiber.Ctx, data []T, meta dto.PaginationMeta) error {
+	if data == nil {
+		data = []T{}
+	}
 	if meta.Page > 0 && meta.Limit > 0 {
 		return ctx.JSON(dto.CreateResponseSuccessWithMeta(data, meta))
 	}
-
 	return ctx.JSON(dto.CreateResponseSuccess(data))
 }

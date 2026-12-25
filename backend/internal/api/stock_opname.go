@@ -12,16 +12,11 @@ type stockOpnameApi struct {
 	service domain.StockOpnameService
 }
 
-func NewStockOpname(app *fiber.App, service domain.StockOpnameService, jwtSecret string) {
+func NewStockOpname(app *fiber.App, service domain.StockOpnameService) {
 	handler := stockOpnameApi{service: service}
 	app.Get("/api/stock-opnames", handler.Index)
 	app.Get("/api/stock-opnames/:id", handler.Show)
-	app.Post(
-		"/api/stock-opnames",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleAdmin, domain.RoleWarehouseStaff),
-		handler.Create,
-	)
+	app.Post("/api/stock-opnames", operatorsOnly, handler.Create)
 }
 
 func (a stockOpnameApi) Create(ctx *fiber.Ctx) error {
@@ -29,7 +24,7 @@ func (a stockOpnameApi) Create(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.CreateStockOpnameRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 

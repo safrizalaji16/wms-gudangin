@@ -16,9 +16,9 @@ type Warehouse struct {
 type WarehouseRepository interface {
 	GetAll(ctx context.Context, filter dto.ListRequest) ([]Warehouse, int, error)
 	GetByID(ctx context.Context, id string) (Warehouse, error)
-	Create(ctx context.Context, warehouse *Warehouse) (Warehouse, error)
-	Update(ctx context.Context, warehouse *Warehouse) error
-	Delete(ctx context.Context, id string) error
+	Create(ctx context.Context, tx Transaction, warehouse *Warehouse) error
+	Update(ctx context.Context, tx Transaction, warehouse *Warehouse) error
+	Delete(ctx context.Context, tx Transaction, id string) error
 }
 
 type WarehouseService interface {

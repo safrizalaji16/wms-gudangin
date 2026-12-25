@@ -4,28 +4,20 @@
 
 ## 1. Overview
 
-Gudangin WMS is a warehouse and inventory management system for SMEs. The system manages master data, inbound transactions, outbound transactions, stock calculation, and stock reporting across multiple warehouses.
+Gudangin WMS is a warehouse and inventory management system for SMEs. It manages master data, inbound and outbound transactions, stock corrections, and stock reports across several warehouses.
 
-The backend is built with:
+This document describes the system as it is built. The product requirements are in PRD.md.
 
-* Go
-* Fiber
-* PostgreSQL
-* Goqu
-* SQL migrations
-* UUID identifiers
+The backend uses Go, Fiber, goqu and PostgreSQL. The frontend uses React, Vite and Tailwind CSS.
 
 ---
 
 ## 2. Design Goals
 
-The system is designed to be:
-
+* Correct stock comes first: a balance always equals the sum of its mutations
 * Simple to develop and maintain
-* Modular and easy to extend
-* Reliable for stock movement tracking
-* Suitable for multi-warehouse inventory
-* Ready for future frontend, authentication, and reporting features
+* Several warehouses
+* Every change can be traced to a user and a document
 
 ---
 
@@ -51,286 +43,98 @@ PostgreSQL Database
 
 ## 4. Backend Layer Responsibilities
 
-### API Layer
+| Layer | Package | Does | Does not |
+| ----- | ------- | ---- | -------- |
+| API | `internal/api` | Routes, roles, request parsing and validation, status codes | Business rules, queries |
+| Service | `internal/service` | Business rules, stock calculation, transactions, audit entries | SQL |
+| Repository | `internal/repository` | Queries with goqu, mapping rows to entities | Business rules, calls to other repositories |
+| Domain | `domain` | Entities, constants, and the interfaces of services and repositories | Logic |
+| DTO | `dto` | Request and response bodies with their validation rules | Logic |
 
-Responsible for:
-
-* Defining HTTP routes
-* Validating request payloads
-* Parsing path/query parameters
-* Returning HTTP responses
-* Mapping errors into proper status codes
-
-Example:
-
-```text
-POST /api/inbound
-GET /api/stock
-GET /api/stock?warehouseId={id}
-```
+`internal/app/app.go` connects the layers. There is no dependency injection framework.
 
 ---
 
-### Service Layer
-
-Responsible for:
-
-* Business logic
-* Stock calculation
-* Transaction validation
-* Coordinating multiple repositories
-* Preventing invalid inventory operations
-
-Example responsibilities:
-
-* Validate product exists before inbound
-* Validate warehouse exists before transaction
-* Prevent outbound quantity from exceeding available stock
-* Calculate stock mutation after inbound/outbound
-
----
-
-### Repository Layer
-
-Responsible for:
-
-* Database queries
-* Insert/update/delete operations
-* Mapping database rows into domain objects
-* Using Goqu for SQL building
-
-Repositories should not contain business logic.
-
----
-
-### Domain Layer
-
-Responsible for:
-
-* Core business entities
-* Entity definitions
-* Shared business models
-
-Main domain entities:
-
-* Supplier
-* Customer
-* Product
-* Warehouse
-* Inbound
-* InboundItem
-* Outbound
-* OutboundItem
-* Stock
-* StockMutation
-
----
-
-## 5. Proposed Project Structure
+## 5. Project Structure
 
 ```text
 backend/
-├── domain/
-│   ├── supplier.go
-│   ├── customer.go
-│   ├── product.go
-│   ├── warehouse.go
-│   ├── inbound.go
-│   ├── outbound.go
-│   └── stock.go
-├── dto/
-│   ├── request/
-│   └── response/
+├── cmd/
+│   ├── create-owner/     first OWNER of a new installation
+│   └── seed/             demo data, development and test only
+├── domain/               entities and interfaces
+├── dto/                  request and response bodies
 ├── internal/
-│   ├── api/
+│   ├── api/              handlers, middleware, OpenAPI
+│   ├── app/              wiring, integration tests
 │   ├── config/
 │   ├── connection/
+│   ├── report/           Excel and PDF files
 │   ├── repository/
-│   └── service/
+│   ├── service/
+│   ├── testdb/           a real database for tests
+│   └── util/             error kinds, validation
 ├── migrations/
-├── main.go
-└── go.mod
+└── main.go
+frontend/                 see frontend/README.md
+scripts/                  backup, restore, smoke tests
 ```
 
 ---
 
 ## 6. Database Design
 
-### suppliers
+The migrations in `backend/migrations` define the schema. All primary keys are UUIDs, and all times are `timestamptz`. Every table except `stock_mutations`, `audit_logs`, `roles` and the item tables of corrections also has `updated_at`.
 
-Stores supplier master data.
+The first tables use column prefixes (`trx_in_`, `trx_out_`, `whs_`). They were kept to avoid a breaking migration.
 
-```text
-id UUID PK
-name VARCHAR
-phone VARCHAR
-address TEXT
-created_at TIMESTAMP
-updated_at TIMESTAMP
-```
+### Master data
 
----
+| Table | Columns | Rules |
+| ----- | ------- | ----- |
+| `products` | `product_pk`, `sku`, `product_name`, `pcs_per_dus`, `min_stock_pcs` | SKU unique and not empty; `pcs_per_dus` > 0; `min_stock_pcs` >= 0, where 0 means no low-stock warning |
+| `suppliers` | `supplier_pk`, `supplier_name` | |
+| `customers` | `customer_pk`, `customer_name` | |
+| `warehouses` | `whs_pk`, `whs_name` | |
 
-### customers
+A record that a transaction uses cannot be deleted. Foreign keys enforce this, and the API answers 409.
 
-Stores customer master data.
+### Transactions
 
-```text
-id UUID PK
-name VARCHAR
-phone VARCHAR
-address TEXT
-created_at TIMESTAMP
-updated_at TIMESTAMP
-```
+| Table | Columns | Rules |
+| ----- | ------- | ----- |
+| `inbound_headers` | `trx_in_pk`, `trx_in_no`, `whs_id`, `trx_in_date`, `trx_in_suppl_id`, `trx_in_notes`, `status`, `cancelled_at`, `cancelled_by`, `cancellation_reason` | Number unique; status `ACTIVE` or `CANCELLED` |
+| `inbound_details` | `trx_in_d_pk`, `trx_in_idf` (header), `trx_in_d_product_id`, `trx_in_d_qty_dus`, `trx_in_d_qty_pcs`, `total_pcs` | Quantities >= 0 |
+| `outbound_headers`, `outbound_details` | The same with the prefix `trx_out_` | `trx_out_suppl_id` holds the **customer** |
 
----
+`total_pcs` is stored with each line. A later change of `pcs_per_dus` therefore does not change old transactions.
 
-### products
+### Stock
 
-Stores product master data.
+| Table | Columns | Rules |
+| ----- | ------- | ----- |
+| `stocks` | `product_id`, `warehouse_id`, `total_pcs` | One row per product and warehouse; `total_pcs` >= 0 |
+| `stock_mutations` | `mutation_pk`, `mutation_source`, `reference_id`, `reference_no`, `warehouse_id`, `product_id`, `qty_pcs`, `balance_after_pcs`, `created_at` | `qty_pcs` is negative when stock goes out |
+| `stock_adjustments` | `adjustment_pk`, `adjustment_no`, `warehouse_id`, `note`, `created_by` | Number unique |
+| `stock_adjustment_items` | `adjustment_item_pk`, `adjustment_id`, `product_id`, `qty_pcs`, `balance_after_pcs` | `qty_pcs` not 0, `balance_after_pcs` >= 0 |
+| `stock_opnames` | `opname_pk`, `opname_no`, `warehouse_id`, `status`, `note`, `created_by` | Number unique |
+| `stock_opname_items` | `opname_item_pk`, `opname_id`, `product_id`, `system_pcs`, `counted_pcs`, `difference_pcs`, `adjustment_id` | `counted_pcs` >= 0 |
 
-```text
-id UUID PK
-sku VARCHAR UNIQUE
-name VARCHAR
-description TEXT
-pcs_per_dus INT
-created_at TIMESTAMP
-updated_at TIMESTAMP
-```
-
----
-
-### warehouses
-
-Stores warehouse master data.
+`stocks` is the current balance and `stock_mutations` is the ledger behind it. Mutation sources:
 
 ```text
-id UUID PK
-name VARCHAR
-location TEXT
-created_at TIMESTAMP
-updated_at TIMESTAMP
+inbound            outbound
+inbound_cancel     outbound_cancel
+stock_adjustment   stock_opname
 ```
 
----
+### Users and audit
 
-### inbound_transactions
-
-Stores inbound transaction headers.
-
-```text
-id UUID PK
-transaction_number VARCHAR UNIQUE
-supplier_id UUID FK
-warehouse_id UUID FK
-transaction_date TIMESTAMP
-note TEXT
-created_at TIMESTAMP
-updated_at TIMESTAMP
-```
-
----
-
-### inbound_transaction_items
-
-Stores inbound transaction details.
-
-```text
-id UUID PK
-inbound_transaction_id UUID FK
-product_id UUID FK
-qty_dus INT
-qty_pcs INT
-total_pcs INT
-created_at TIMESTAMP
-```
-
----
-
-### outbound_transactions
-
-Stores outbound transaction headers.
-
-```text
-id UUID PK
-transaction_number VARCHAR UNIQUE
-customer_id UUID FK
-warehouse_id UUID FK
-transaction_date TIMESTAMP
-note TEXT
-created_at TIMESTAMP
-updated_at TIMESTAMP
-```
-
----
-
-### outbound_transaction_items
-
-Stores outbound transaction details.
-
-```text
-id UUID PK
-outbound_transaction_id UUID FK
-product_id UUID FK
-qty_dus INT
-qty_pcs INT
-total_pcs INT
-created_at TIMESTAMP
-```
-
----
-
-### stocks
-
-Stores current stock balance per product per warehouse.
-
-```text
-id UUID PK
-warehouse_id UUID FK
-product_id UUID FK
-qty_pcs INT
-created_at TIMESTAMP
-updated_at TIMESTAMP
-UNIQUE (warehouse_id, product_id)
-```
-
----
-
-### stock_mutations
-
-Stores stock movement history.
-
-```text
-id UUID PK
-warehouse_id UUID FK
-product_id UUID FK
-reference_id UUID
-reference_type VARCHAR
-mutation_type VARCHAR
-qty_in INT
-qty_out INT
-balance_after INT
-created_at TIMESTAMP
-```
-
-Reference types:
-
-```text
-INBOUND
-OUTBOUND
-ADJUSTMENT
-STOCK_OPNAME
-```
-
-Mutation types:
-
-```text
-IN
-OUT
-ADJUSTMENT
-```
+| Table | Columns | Rules |
+| ----- | ------- | ----- |
+| `roles` | `role_pk`, `role_code`, `role_name` | Filled by a migration |
+| `users` | `user_pk`, `role_id`, `name`, `email`, `password_hash`, `is_active`, `token_version` | Email unique, ignoring case |
+| `audit_logs` | `audit_pk`, `user_id`, `action`, `entity_type`, `entity_id`, `description`, `created_at` | |
 
 ---
 
@@ -355,128 +159,107 @@ The API may receive quantity in `dus` and `pcs`, but database calculation should
 
 ---
 
-## 8. Inbound Flow
+## 8. Stock-Changing Flows
+
+Inbound, outbound, adjustment, opname and cancellation follow the same steps:
 
 ```text
-Client sends inbound request
+Validate the request, master data and quantities
       |
       v
-API validates request body
+Start a database transaction
       |
       v
-Service validates supplier, warehouse, and products
+Write the document (header and items)
       |
       v
-Database transaction starts
+For every product, in a fixed order:
+  lock the balance -> check the new balance -> write the balance -> write the mutation
       |
       v
-Create inbound header
+Write the audit entry
       |
       v
-Create inbound items
-      |
-      v
-Increase stock
-      |
-      v
-Create stock mutation records
-      |
-      v
-Commit transaction
+Commit; any error before this point rolls everything back
 ```
 
-Rules:
+`applyStockChanges` in `internal/service/stock_ledger.go` is the only code that writes balances. It locks products in a fixed order, so two transactions cannot block each other forever.
 
-* Product must exist.
-* Supplier must exist.
-* Warehouse must exist.
-* Quantity must be greater than zero.
-* Stock is increased after inbound is created.
+Common rules:
+
+* Product, warehouse, supplier and customer must exist.
+* A document holds at most 200 lines. An opname lists each product once.
+* A document number is unique per document type.
+* Stock never goes below zero.
 
 ---
 
-## 9. Outbound Flow
+## 9. Rules per Transaction
 
-```text
-Client sends outbound request
-      |
-      v
-API validates request body
-      |
-      v
-Service validates customer, warehouse, and products
-      |
-      v
-Service checks available stock
-      |
-      v
-Database transaction starts
-      |
-      v
-Create outbound header
-      |
-      v
-Create outbound items
-      |
-      v
-Decrease stock
-      |
-      v
-Create stock mutation records
-      |
-      v
-Commit transaction
-```
+| Transaction | Effect on stock | Extra rules |
+| ----------- | --------------- | ----------- |
+| Inbound | Adds | Quantity greater than zero |
+| Outbound | Removes | Quantity greater than zero; enough stock |
+| Cancel inbound or outbound | Reverses the document | Needs a reason; only once; refused when the reversal would make stock negative |
+| Stock adjustment | Adds or removes | Quantity not zero |
+| Stock opname | Sets the balance to the counted quantity | Counted quantity zero or more |
 
-Rules:
+A document is never edited or deleted. A wrong inbound or outbound is cancelled; a wrong adjustment or opname is corrected with a new one.
 
-* Product must exist.
-* Customer must exist.
-* Warehouse must exist.
-* Quantity must be greater than zero.
-* Available stock must be enough.
-* Stock cannot go below zero.
+An opname compares each count with the balance while that balance is locked. Differences are written as a stock adjustment numbered `<opname number>-ADJ`, with the mutation source `stock_opname`.
 
 ---
 
-## 10. API Response Format
+## 10. API Conventions
 
-Recommended success response:
+The OpenAPI document at `/api/docs/openapi.json` is the reference for every endpoint. It is built from the DTOs.
+
+Success:
 
 ```json
 {
   "success": true,
-  "message": "Data retrieved successfully",
+  "message": "",
   "data": {}
 }
 ```
 
-Recommended error response:
+Error. `errors` maps a field to its message and only appears for an invalid body:
 
 ```json
 {
   "success": false,
-  "message": "Validation failed",
-  "errors": []
+  "message": "Data yang dikirim belum valid",
+  "errors": { "sku": "sku wajib diisi" }
 }
 ```
 
+Lists:
+
+| Endpoint | Page shape | Without `page` and `limit` |
+| -------- | ---------- | -------------------------- |
+| Master data, `/api/stock` | Array in `data`, with `meta` next to it | Every row |
+| All other lists | `{items, total, page, limit, totalPages}` in `data` | First page |
+
+Lists accept `search`, `sortBy` and `sortDir` where the OpenAPI document says so. An unknown `sortBy` falls back to the default order.
+
 ---
 
-## 11. Error Handling Design
+## 11. Error Handling
 
-Recommended HTTP status usage:
+Services return one of the error kinds in `internal/util`. The API layer maps the kind to a status:
 
-```text
-200 OK                  Success
-201 Created             Resource created
-400 Bad Request          Invalid request payload
-401 Unauthorized         Authentication required
-403 Forbidden            Access denied
-404 Not Found            Resource not found
-409 Conflict             Duplicate or invalid state
-500 Internal Server Error Unexpected server error
-```
+| Status | Meaning |
+| ------ | ------- |
+| 400 | Invalid request |
+| 401 | No valid session |
+| 403 | The role is not allowed to do this |
+| 404 | Not found |
+| 409 | Conflict: duplicate, not enough stock, record in use, already cancelled |
+| 429 | Too many failed logins |
+| 500, 504 | Unexpected error, or the request took too long |
+
+An unexpected error is logged with its request ID. The client only gets a general message.
 
 ---
 
@@ -496,277 +279,133 @@ If one step fails, all database changes must be rolled back.
 
 ---
 
-## 13. Authentication Design
+## 13. Authentication and Authorization
 
-Planned authentication method:
+Login returns a JWT (HS256). Every route under `/api` needs it, except login and the API documentation.
 
-```text
-JWT Authentication
-```
+The server reads the user on each request, so a new role or a deactivated account takes effect immediately. A password change increases the `token_version` of the user, and a token with an older version is refused.
 
-User roles:
+Login is limited per five minutes to 10 failures per account and address, and to 100 failures per address.
 
-```text
-OWNER
-ADMIN
-WAREHOUSE_STAFF
-```
+| Feature | OWNER | ADMIN | WAREHOUSE_STAFF |
+| ------- | ----: | ----: | --------------: |
+| View dashboard, stock, mutations, master data | Yes | Yes | Yes |
+| Create inbound, outbound, adjustment, opname | Yes | Yes | Yes |
+| Cancel inbound and outbound | Yes | Yes | No |
+| Change master data | Yes | Yes | No |
+| Export reports | Yes | Yes | No |
+| Manage users, view audit log | Yes | No | No |
 
-Role permissions:
-
-| Feature          | Owner | Admin | Warehouse Staff |
-| ---------------- | ----: | ----: | --------------: |
-| View Dashboard   |   Yes |   Yes |         Limited |
-| Manage Products  |   Yes |   Yes |              No |
-| Manage Suppliers |   Yes |   Yes |              No |
-| Manage Customers |   Yes |   Yes |              No |
-| Create Inbound   |   Yes |   Yes |             Yes |
-| Create Outbound  |   Yes |   Yes |             Yes |
-| View Reports     |   Yes |   Yes |         Limited |
-| Manage Users     |   Yes |    No |              No |
+The roles are fixed, so there is no permissions table. The last active OWNER cannot be deactivated or given another role, and nobody can do that to their own account.
 
 ---
 
-## 14. Audit Log Design
+## 14. Audit Log
 
-Audit logs should track important changes.
+Every change writes one row in `audit_logs`, in the same database transaction as the change. Without an audit entry there is no change.
 
-Recommended table:
+| Action | Used for |
+| ------ | -------- |
+| `CREATE`, `UPDATE`, `DELETE` | Master data, users, passwords, new inbound and outbound |
+| `CANCEL` | Cancelled inbound and outbound |
+| `STOCK_CHANGE` | Stock adjustment and opname |
 
-```text
-audit_logs
-```
-
-Fields:
-
-```text
-id UUID PK
-user_id UUID
-action VARCHAR
-entity_type VARCHAR
-entity_id UUID
-old_value JSONB
-new_value JSONB
-created_at TIMESTAMP
-```
-
-Tracked actions:
-
-* Create product
-* Update product
-* Delete product
-* Create inbound
-* Create outbound
-* Stock adjustment
-* Cancel transaction
+The description names the document or record. Passwords are never logged. Only an OWNER can read the log.
 
 ---
 
-## 15. Reporting Design
+## 15. Reporting
 
-Reports should be generated from stock and stock mutation data.
+| Report | Screen | Export |
+| ------ | ------ | ------ |
+| Stock, all warehouses or one | `/stock` | Excel, PDF |
+| Stock of one product per warehouse | `/stock/products` | |
+| Mutation history by date, product, warehouse, source | `/stock/mutations` | Excel, PDF |
 
-Required reports:
+An export uses the filters of the screen and holds at most 10,000 rows. A larger one is refused with a request to narrow the filters.
 
-* Global stock
-* Stock by warehouse
-* Stock by product
-* Stock mutation history
+Stock status: `EMPTY` at 0, `LOW` at or below the minimum stock of the product, otherwise `SAFE`.
 
-Future reports:
-
-* Low stock report
-* Fast moving products
-* Slow moving products
-* Stock trend analytics
-* PDF export
-* Excel export
+Not built yet: fast and slow moving products, stock trend analysis.
 
 ---
 
-## 16. Frontend Design Plan
+## 16. Frontend
 
-Planned frontend stack:
-
-* React
-* Tailwind CSS
-* Axios / TanStack Query
-* React Router
-
-Main pages:
+React 19 with React Router, Axios and Tailwind CSS, in plain JavaScript. The interface is in Indonesian and works on phones.
 
 ```text
 /login
-/dashboard
-/products
-/suppliers
-/customers
-/warehouses
-/inbound
-/outbound
-/stock
-/reports
-/users
-/settings
+/                       dashboard
+/inbound                list, /create, /:id
+/outbound               list, /create, /:id
+/stock-adjustments      list, /create, /:id
+/stock-opnames          list, /create, /:id
+/stock                  stock report
+/stock/products
+/stock/mutations
+/products  /suppliers  /customers  /warehouses
+/users  /audit-logs     OWNER
+/account                profile and password
 ```
 
----
-
-## 17. Dashboard Design
-
-Dashboard should show:
-
-* Total products
-* Total warehouses
-* Total suppliers
-* Total customers
-* Current stock summary
-* Low stock products
-* Recent inbound transactions
-* Recent outbound transactions
-* Stock movement chart
+The frontend hides what a role cannot do. The backend decides.
 
 ---
 
-## 18. Security Considerations
+## 17. Dashboard
 
-Minimum security requirements:
-
-* Password hashing
-* JWT expiration
-* Input validation
-* SQL injection prevention
-* Role-based access control
-* CORS configuration
-* Environment-based configuration
-* No hardcoded credentials
+* Number of products, warehouses, suppliers and customers
+* Total stock, and the number of low and empty products
+* Low-stock products
+* Stock movement of the last 14 days
+* Latest inbound and outbound transactions
 
 ---
 
-## 19. Performance Considerations
+## 18. Security
 
-Important database indexes:
+* Passwords hashed with bcrypt
+* JWT with expiry, ended early by a password change
+* Input validation on every body, and limits on body size and request time
+* Queries built with parameters
+* CORS restricted to the configured origins, security headers, and a content security policy on the frontend
+* Settings and secrets from the environment. In production the server refuses a missing, short or placeholder `JWT_SECRET`
+* Demo accounts only in development and test
+* The backend container runs as a normal user. PostgreSQL and the API port are bound to the local machine
 
-```text
-products.sku
-stocks.warehouse_id
-stocks.product_id
-stock_mutations.product_id
-stock_mutations.warehouse_id
-stock_mutations.created_at
-inbound_transactions.transaction_date
-outbound_transactions.transaction_date
-```
+---
 
-Recommended API improvements:
+## 19. Performance
 
-* Pagination
-* Search
-* Filtering
-* Sorting
-* Response caching for reports if needed
+Indexes exist for the SKU, the document numbers, the product and warehouse of `stocks` and `stock_mutations`, the transaction dates, the statuses, and the creation times that lists are ordered by.
+
+Lists load their items with one query per page, not one per row. Lists that keep growing are always paged.
+
+docs/PRODUCTION_READINESS.md has measured response times.
 
 ---
 
 ## 20. Future Improvements
 
-### Phase 1
-
-* Authentication
-* Role-based access control
-* Pagination
-* Filtering
-* Search
-* Audit log
-
-### Phase 2
-
-* Stock adjustment
-* Stock opname
-* Transaction cancelation
-* PDF report
-* Excel export
-
-### Phase 3
-
-* React dashboard
-* Low stock alerts
-* Barcode support
-* Analytics
-
-### Phase 4
-
-* Multi-company support
-* Mobile app
-* Accounting integration
-* Purchase order
-* Sales order
+* Barcode scanning with the camera (the product field already accepts a scanner that types the SKU)
+* Email notifications for low stock
+* Fast and slow moving products, stock trends
+* Purchase and sales orders
+* Supplier and customer portals
+* Mobile app, several companies, accounting integration
 
 ---
 
 ## 21. Key Design Risks
 
-### Stock inconsistency
-
-Risk:
-
-```text
-Stock data can become inaccurate if inbound/outbound operations are not transactional.
-```
-
-Mitigation:
-
-```text
-Use database transactions for all stock-changing operations.
-```
-
----
-
-### Negative stock
-
-Risk:
-
-```text
-Outbound transaction may reduce stock below zero.
-```
-
-Mitigation:
-
-```text
-Validate available stock before creating outbound transaction.
-```
-
----
-
-### Poor report performance
-
-Risk:
-
-```text
-Stock mutation history may become slow as data grows.
-```
-
-Mitigation:
-
-```text
-Add proper indexes and use pagination.
-```
-
----
-
-### Weak access control
-
-Risk:
-
-```text
-Warehouse staff may access sensitive business reports.
-```
-
-Mitigation:
-
-```text
-Use role-based permissions.
-```
+| Risk | Mitigation |
+| ---- | ---------- |
+| Stock and mutations disagree | One database transaction, one function that writes balances |
+| Two users take the last stock at the same time | The balance is locked before it is checked; the database also refuses a negative balance |
+| Mutation history becomes slow | Indexes, paging, an export limit |
+| Staff see or change more than they should | Role check on each route in the backend |
+| Data loss | Backup and restore scripts, see docs/BACKUP.md. The schedule must be set up per installation |
 
 ---
 

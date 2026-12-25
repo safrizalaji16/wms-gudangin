@@ -1,159 +1,169 @@
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
-import { useState } from "react";
-import LoadingOverlay from "../components/LoadingOverlay";
-import { clearAuth, getUser } from "../libs/auth";
-import Badge from "../components/Badge";
-import Button from "../components/Button";
+import { useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-    Boxes,
-    ClipboardList,
-    FileText,
-    Home,
-    LogOut,
-    Menu,
-    Package,
-    PackageCheck,
-    PackageMinus,
-    PackagePlus,
-    RefreshCw,
-    Scale,
-    Truck,
-    Users,
-    Warehouse,
-    X,
+  BarChart3,
+  Boxes,
+  ClipboardList,
+  FileText,
+  History,
+  Home,
+  LogOut,
+  Menu,
+  Package,
+  PackageMinus,
+  PackagePlus,
+  RefreshCw,
+  Scale,
+  Truck,
+  UserCog,
+  UserRound,
+  Users,
+  Warehouse,
+  X,
 } from "lucide-react";
+import Button from "../components/Button";
+import ErrorBoundary from "../components/ErrorBoundary";
+import Logo from "../components/Logo";
+import { apiURL } from "../libs/api";
+import { clearAuth, getUser, saveUser } from "../libs/auth";
+import { getProfile } from "../services/accountApi";
+import { roleLabels } from "../utils/labels";
+import { canManageUsers } from "../utils/roles";
+
+const sections = [
+  { label: "Ringkasan", items: [{ to: "/", label: "Dasbor", icon: Home }] },
+  {
+    label: "Transaksi",
+    items: [
+      { to: "/inbound", label: "Barang Masuk", icon: PackagePlus },
+      { to: "/outbound", label: "Barang Keluar", icon: PackageMinus },
+      { to: "/stock-adjustments", label: "Penyesuaian Stok", icon: Scale },
+      { to: "/stock-opnames", label: "Stok Opname", icon: ClipboardList },
+    ],
+  },
+  {
+    label: "Stok & Laporan",
+    items: [
+      { to: "/stock", label: "Laporan Stok", icon: BarChart3 },
+      { to: "/stock/products", label: "Stok per Produk", icon: Boxes },
+      { to: "/stock/mutations", label: "Mutasi Stok", icon: RefreshCw },
+    ],
+  },
+  {
+    label: "Master Data",
+    items: [
+      { to: "/products", label: "Produk", icon: Package },
+      { to: "/suppliers", label: "Pemasok", icon: Truck },
+      { to: "/customers", label: "Pelanggan", icon: Users },
+      { to: "/warehouses", label: "Gudang", icon: Warehouse },
+    ],
+  },
+  {
+    label: "Sistem",
+    allowed: canManageUsers,
+    items: [
+      { to: "/users", label: "Pengguna", icon: UserCog },
+      { to: "/audit-logs", label: "Log Audit", icon: History },
+      { href: apiURL("/docs"), label: "Dokumentasi API", icon: FileText },
+    ],
+  },
+];
+
+// Overviews whose path is also the start of other pages.
+const EXACT_PATHS = ["/", "/stock"];
+
+function NavItem({ item: { to, href, label, icon: Icon }, onNavigate }) {
+  const content = (
+    <>
+      <Icon size={17} aria-hidden="true" />
+      {label}
+    </>
+  );
+  if (href) return <a href={href} target="_blank" rel="noreferrer" className="nav-item">{content}</a>;
+  return <NavLink to={to} end={EXACT_PATHS.includes(to)} onClick={onNavigate} className="nav-item">{content}</NavLink>;
+}
 
 export default function AppLayout() {
-    const [loading, setLoading] = useState(false);
-    const [sidebarOpen, setSidebarOpen] = useState(false);
-    const nav = useNavigate();
-    const user = getUser();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [user, setUser] = useState(getUser);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const closeSidebar = () => setSidebarOpen(false);
 
-    function handleLogout() {
-        clearAuth();
-        nav("/login");
-    }
+  // The stored profile can be outdated when an OWNER changed the role.
+  useEffect(() => {
+    let isCurrent = true;
+    getProfile().then((profile) => {
+      if (!isCurrent) return;
+      saveUser(profile);
+      setUser(profile);
+    }).catch(() => {
+      // The stored profile stays; pages report their own connection problems.
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
 
-    const sections = [
-        {
-            label: "Overview",
-            items: [{ to: "/", label: "Dasbor", icon: Home }],
-        },
-        {
-            label: "Inventory",
-            items: [
-                { to: "/inbound", label: "Barang Masuk", icon: PackagePlus },
-                { to: "/outbound", label: "Barang Keluar", icon: PackageMinus },
-                { to: "/stock/products", label: "Stok per Produk", icon: Boxes },
-                { to: "/stock/mutations", label: "Mutasi Stok", icon: RefreshCw },
-                { to: "/stock-adjustments", label: "Penyesuaian Stok", icon: Scale },
-                { to: "/stock-opnames", label: "Stok Opname", icon: ClipboardList },
-            ],
-        },
-        {
-            label: "Master Data",
-            items: [
-                { to: "/products", label: "Produk", icon: Package },
-                { to: "/suppliers", label: "Pemasok", icon: Truck },
-                { to: "/customers", label: "Pelanggan", icon: Users },
-                { to: "/warehouses", label: "Gudang", icon: Warehouse },
-            ],
-        },
-        {
-            label: "System",
-            items: [{ href: "/api/docs", label: "API Documentation", icon: FileText }],
-        },
-    ];
+  function handleLogout() {
+    clearAuth();
+    navigate("/login", { replace: true });
+  }
 
-    const sidebar = (
-        <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
-            <div className="flex h-16 items-center justify-between border-b px-5">
-                <div>
-                    <div className="text-lg font-bold text-gray-900">Gudangin</div>
-                    <div className="text-xs text-muted">Warehouse Management</div>
-                </div>
-                <Button type="button" variant="ghost" size="sm" icon={X} aria-label="Tutup navigasi" className="lg:hidden" onClick={() => setSidebarOpen(false)} />
+  return (
+    <div className="app-shell">
+      <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
+        <div className="flex h-16 shrink-0 items-center justify-between border-b px-5">
+          <div className="flex items-center gap-3">
+            <Logo />
+            <div>
+              <div className="font-bold leading-tight text-gray-900">Gudangin</div>
+              <div className="text-xs text-muted">Manajemen Gudang</div>
             </div>
-
-            <nav className="flex-1 overflow-y-auto px-3 py-4">
-                {sections.map((section) => (
-                    <div key={section.label} className="mb-5">
-                        <div className="px-3 pb-2 text-[11px] font-bold uppercase tracking-normal text-gray-400">{section.label}</div>
-                        <div className="grid gap-1">
-                            {section.items.map((item) => {
-                                const Icon = item.icon;
-                                if (item.href) {
-                                    return (
-                                        <a key={item.href} href={item.href} className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 hover:text-blue-700">
-                                            <Icon size={17} aria-hidden="true" />
-                                            {item.label}
-                                        </a>
-                                    );
-                                }
-                                return (
-                                    <NavLink
-                                        key={item.to}
-                                        to={item.to}
-                                        end={item.to === "/"}
-                                        onClick={() => setSidebarOpen(false)}
-                                        className={({ isActive }) => [
-                                            "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition",
-                                            isActive ? "bg-blue-50 text-blue-700" : "text-gray-600 hover:bg-gray-50 hover:text-blue-700",
-                                        ].join(" ")}
-                                    >
-                                        <Icon size={17} aria-hidden="true" />
-                                        {item.label}
-                                    </NavLink>
-                                );
-                            })}
-                        </div>
-                    </div>
-                ))}
-            </nav>
-
-            <div className="border-t p-4">
-                <div className="mb-3 min-w-0">
-                    <div className="truncate text-sm font-semibold text-gray-900">{user?.name || user?.email || "Pengguna Gudangin"}</div>
-                    <div className="truncate text-xs text-muted">{user?.email || "Sesi aktif"}</div>
-                </div>
-                {user?.roleCode ? <Badge tone="primary">{user.roleCode}</Badge> : null}
-                <Button type="button" variant="ghost" size="sm" icon={LogOut} className="mt-3 w-full justify-start" onClick={handleLogout}>
-                    Logout
-                </Button>
-            </div>
-        </aside>
-    );
-
-    return (
-        <div className="app-shell">
-            <LoadingOverlay loading={loading} />
-
-            {sidebar}
-            {sidebarOpen ? <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} /> : null}
-
-            <div className="main-shell">
-                <header className="topbar">
-                    <div className="flex items-center gap-3">
-                        <Button type="button" variant="ghost" icon={Menu} aria-label="Buka navigasi" onClick={() => setSidebarOpen(true)} />
-                        <div>
-                            <div className="text-sm font-semibold text-gray-900">Gudangin WMS</div>
-                            <div className="text-xs text-muted">Operasional gudang dan stok</div>
-                        </div>
-                    </div>
-                    <div className="hidden items-center gap-3 sm:flex">
-                        {user?.roleCode ? <Badge tone="primary">{user.roleCode}</Badge> : null}
-                        <div className="text-right">
-                            <div className="text-sm font-semibold text-gray-900">{user?.name || user?.email || "Pengguna"}</div>
-                            <div className="text-xs text-muted">{user?.email || "Sesi aktif"}</div>
-                        </div>
-                    </div>
-                </header>
-
-                <main className="content-wrap">
-                    <Outlet context={{ setLoading }} />
-                </main>
-            </div>
-
+          </div>
+          <Button variant="ghost" size="sm" icon={X} aria-label="Tutup navigasi" className="lg:hidden" onClick={closeSidebar} />
         </div>
-    );
+
+        <nav aria-label="Menu utama" className="flex-1 overflow-y-auto px-3 py-4">
+          {sections.filter(({ allowed }) => !allowed || allowed()).map((section) => (
+            <div key={section.label} className="mb-4">
+              <div className="px-3 pb-1.5 text-xs font-semibold text-gray-500">{section.label}</div>
+              <div className="grid gap-0.5">
+                {section.items.map((item) => <NavItem key={item.label} item={item} onNavigate={closeSidebar} />)}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        <div className="shrink-0 border-t p-3">
+          <NavLink to="/account" onClick={closeSidebar} className="nav-item">
+            <UserRound size={17} aria-hidden="true" className="shrink-0" />
+            <span className="min-w-0">
+              <span className="block truncate">{user?.name || user?.email || "Akun Saya"}</span>
+              <span className="block truncate text-xs font-normal text-muted">{roleLabels[user?.roleCode] || user?.email}</span>
+            </span>
+          </NavLink>
+          <button type="button" className="nav-item w-full" onClick={handleLogout}>
+            <LogOut size={17} aria-hidden="true" />
+            Keluar
+          </button>
+        </div>
+      </aside>
+      {sidebarOpen ? <div className="sidebar-backdrop" onClick={closeSidebar} /> : null}
+
+      <div className="main-shell">
+        <header className="topbar lg:hidden">
+          <Button variant="ghost" icon={Menu} aria-label="Buka navigasi" onClick={() => setSidebarOpen(true)} />
+          <Logo size={26} />
+          <span className="font-semibold text-gray-900">Gudangin</span>
+        </header>
+
+        <main className="content-wrap">
+          <ErrorBoundary key={pathname}>
+            <Outlet />
+          </ErrorBoundary>
+        </main>
+      </div>
+    </div>
+  );
 }

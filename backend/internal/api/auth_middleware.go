@@ -2,46 +2,58 @@ package api
 
 import (
 	"backend/domain"
-	"backend/dto"
 	"backend/internal/service"
 	"backend/internal/util"
-	"net/http"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
 )
 
-func AuthMiddleware(jwtSecret string) fiber.Handler {
+const authUserKey = "authUser"
+
+var (
+	ownerOnly     = RequireRoles(domain.RoleOwner)
+	managersOnly  = RequireRoles(domain.RoleOwner, domain.RoleAdmin)
+	operatorsOnly = RequireRoles(domain.RoleOwner, domain.RoleAdmin, domain.RoleWarehouseStaff)
+)
+
+// Authenticate rejects requests without a valid bearer token. It is mounted on
+// the whole /api prefix, so a new route is protected unless it is registered
+// before this middleware.
+func Authenticate(authService domain.AuthService) fiber.Handler {
 	return func(ctx *fiber.Ctx) error {
-		header := ctx.Get("Authorization")
-		if header == "" || !strings.HasPrefix(header, "Bearer ") {
-			return ctx.Status(http.StatusUnauthorized).JSON(dto.CreateResponseError(util.ErrUnauthorized.Error()))
+		token, ok := strings.CutPrefix(ctx.Get(fiber.HeaderAuthorization), "Bearer ")
+		if !ok || token == "" {
+			return errorResponse(ctx, util.ErrUnauthorized)
 		}
 
-		authUser, err := service.ValidateToken(jwtSecret, strings.TrimPrefix(header, "Bearer "))
+		c, cancel := requestContext(ctx)
+		defer cancel()
+		authUser, err := authService.Authenticate(c, token)
 		if err != nil {
-			return ctx.Status(http.StatusUnauthorized).JSON(dto.CreateResponseError(util.ErrUnauthorized.Error()))
+			return errorResponse(ctx, err)
 		}
 
-		ctx.Locals("authUser", authUser)
+		ctx.Locals(authUserKey, authUser)
 		return ctx.Next()
 	}
 }
 
+// RequireRoles admits the listed roles. OWNER always passes.
 func RequireRoles(roles ...string) fiber.Handler {
 	return func(ctx *fiber.Ctx) error {
-		authUser, ok := ctx.Locals("authUser").(domain.AuthUser)
+		authUser, ok := ctx.Locals(authUserKey).(domain.AuthUser)
 		if !ok {
-			return ctx.Status(http.StatusUnauthorized).JSON(dto.CreateResponseError(util.ErrUnauthorized.Error()))
+			return errorResponse(ctx, util.ErrUnauthorized)
 		}
 		if !service.CanAccess(authUser.Role, roles...) {
-			return ctx.Status(http.StatusForbidden).JSON(dto.CreateResponseError(util.ErrForbidden.Error()))
+			return errorResponse(ctx, util.ErrForbidden)
 		}
 		return ctx.Next()
 	}
 }
 
 func currentUser(ctx *fiber.Ctx) domain.AuthUser {
-	authUser, _ := ctx.Locals("authUser").(domain.AuthUser)
+	authUser, _ := ctx.Locals(authUserKey).(domain.AuthUser)
 	return authUser
 }

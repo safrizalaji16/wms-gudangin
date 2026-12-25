@@ -1,17 +1,15 @@
 package dto
 
-import "database/sql"
-
 type CreateStockOpnameRequest struct {
-	OpnameNo    string                         `json:"opnameNo" validate:"required"`
-	WarehouseID string                         `json:"warehouseId" validate:"required"`
+	OpnameNo    string                         `json:"opnameNo" validate:"required,max=96"`
+	WarehouseID string                         `json:"warehouseId" validate:"required,uuid"`
 	Note        string                         `json:"note"`
-	Items       []CreateStockOpnameItemRequest `json:"items" validate:"required,dive"`
+	Items       []CreateStockOpnameItemRequest `json:"items" validate:"required,min=1,max=200,dive"`
 }
 
 type CreateStockOpnameItemRequest struct {
-	ProductID  string `json:"productId" validate:"required"`
-	CountedPcs int    `json:"countedPcs"`
+	ProductID  string `json:"productId" validate:"required,uuid"`
+	CountedPcs int    `json:"countedPcs" validate:"min=0"`
 }
 
 type StockOpnameData struct {
@@ -24,7 +22,7 @@ type StockOpnameData struct {
 	CreatedBy      string                `json:"createdBy,omitempty"`
 	CreatedByName  string                `json:"createdByName,omitempty"`
 	CreatedByEmail string                `json:"createdByEmail,omitempty"`
-	CreatedAt      sql.NullTime          `json:"createdAt,omitempty"`
+	CreatedAt      Timestamp             `json:"createdAt"`
 	Items          []StockOpnameItemData `json:"items"`
 }
 

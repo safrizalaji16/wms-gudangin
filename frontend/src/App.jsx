@@ -1,60 +1,56 @@
-import { Routes, Route, Navigate } from "react-router-dom";
-import AppLayout from "./layouts/AppLayout";
+import { Navigate, Route, Routes } from "react-router-dom";
+import GuestRoute from "./components/GuestRoute";
 import ProtectedRoute from "./components/ProtectedRoute";
-import { isAuthenticated } from "./libs/auth";
-
-import Login from "./pages/Login";
+import RoleRoute from "./components/RoleRoute";
+import AppLayout from "./layouts/AppLayout";
+import AccountPage from "./pages/AccountPage";
+import AuditLogPage from "./pages/AuditLogPage";
 import Dashboard from "./pages/Dashboard";
-import InboundList from "./pages/InboundList";
-import InboundCreate from "./pages/InboundCreate";
-import OutboundList from "./pages/OutboundList";
-import OutboundCreate from "./pages/OutboundCreate";
-import TransactionDetail, { transactionPages } from "./pages/TransactionDetail";
+import Login from "./pages/Login";
 import MasterDataPage from "./pages/MasterDataPage";
-import HistoryPage from "./pages/HistoryPage";
-import { historyPages, masterPages } from "./pages/pageConfigs";
-import StockMutationsPage from "./pages/StockMutationsPage";
+import { masterPages } from "./pages/pageConfigs";
 import StockByProductPage from "./pages/StockByProductPage";
+import StockMutationsPage from "./pages/StockMutationsPage";
+import StockReportPage from "./pages/StockReportPage";
+import TransactionCreate from "./pages/TransactionCreate";
+import TransactionDetail from "./pages/TransactionDetail";
+import TransactionList from "./pages/TransactionList";
+import { transactionPages } from "./pages/transactionPageConfigs";
+import UsersPage from "./pages/UsersPage";
+import { canManageUsers } from "./utils/roles";
+
+const ownerOnly = (page) => <RoleRoute allowed={canManageUsers}>{page}</RoleRoute>;
 
 export default function App() {
-    return (
-        <Routes>
+  return (
+    <Routes>
+      <Route path="/login" element={<GuestRoute><Login /></GuestRoute>} />
 
-            <Route
-                path="/login"
-                element={isAuthenticated() ? <Navigate to="/" replace /> : <Login />}
-            />
+      <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
+        <Route path="/" element={<Dashboard />} />
 
-            <Route
-                element={
-                    <ProtectedRoute>
-                        <AppLayout />
-                    </ProtectedRoute>
-                }
-            >
-                <Route path="/" element={<Dashboard />} />
+        {Object.entries(transactionPages).map(([key, config]) => (
+          <Route key={key} path={config.path}>
+            <Route index element={<TransactionList config={config} />} />
+            <Route path="create" element={<TransactionCreate config={config} />} />
+            <Route path=":id" element={<TransactionDetail config={config} />} />
+          </Route>
+        ))}
 
-                <Route path="/inbound" element={<InboundList />} />
-                <Route path="/inbound/create" element={<InboundCreate />} />
-                <Route path="/inbound/:id" element={<TransactionDetail config={transactionPages.inbound} />} />
+        {Object.entries(masterPages).map(([path, config]) => (
+          <Route key={path} path={`/${path}`} element={<MasterDataPage config={config} />} />
+        ))}
 
-                <Route path="/outbound" element={<OutboundList />} />
-                <Route path="/outbound/create" element={<OutboundCreate />} />
-                <Route path="/outbound/:id" element={<TransactionDetail config={transactionPages.outbound} />} />
+        <Route path="/stock" element={<StockReportPage />} />
+        <Route path="/stock/products" element={<StockByProductPage />} />
+        <Route path="/stock/mutations" element={<StockMutationsPage />} />
 
-                <Route path="/products" element={<MasterDataPage config={masterPages.products} />} />
-                <Route path="/suppliers" element={<MasterDataPage config={masterPages.suppliers} />} />
-                <Route path="/customers" element={<MasterDataPage config={masterPages.customers} />} />
-                <Route path="/warehouses" element={<MasterDataPage config={masterPages.warehouses} />} />
+        <Route path="/account" element={<AccountPage />} />
+        <Route path="/users" element={ownerOnly(<UsersPage />)} />
+        <Route path="/audit-logs" element={ownerOnly(<AuditLogPage />)} />
 
-                <Route path="/stock-adjustments" element={<HistoryPage config={historyPages.stockAdjustments} />} />
-                <Route path="/stock-opnames" element={<HistoryPage config={historyPages.stockOpnames} />} />
-                <Route path="/stock/mutations" element={<StockMutationsPage />} />
-                <Route path="/stock/products" element={<StockByProductPage />} />
-
-                <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-
-        </Routes>
-    );
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  );
 }

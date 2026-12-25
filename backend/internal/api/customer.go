@@ -12,26 +12,14 @@ type customerApi struct {
 	customerService domain.CustomerService
 }
 
-func NewCustomer(app *fiber.App, customerService domain.CustomerService, jwtSecret string) {
+func NewCustomer(app *fiber.App, customerService domain.CustomerService) {
 	ca := customerApi{customerService: customerService}
 
 	app.Get("/api/customers", ca.Index)
 	app.Get("/api/customers/:id", ca.Show)
-	app.Post("/api/customers",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		ca.Create,
-	)
-	app.Put("/api/customers/:id",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		ca.Update,
-	)
-	app.Delete("/api/customers/:id",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		ca.Delete,
-	)
+	app.Post("/api/customers", managersOnly, ca.Create)
+	app.Put("/api/customers/:id", managersOnly, ca.Update)
+	app.Delete("/api/customers/:id", managersOnly, ca.Delete)
 }
 
 func (ca customerApi) Index(ctx *fiber.Ctx) error {
@@ -51,7 +39,7 @@ func (ca customerApi) Create(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.CreateCustomerRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 
@@ -69,7 +57,7 @@ func (ca customerApi) Update(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.UpdateCustomerRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 

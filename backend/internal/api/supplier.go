@@ -12,26 +12,14 @@ type supplierApi struct {
 	supplierService domain.SupplierService
 }
 
-func NewSupplier(app *fiber.App, supplierService domain.SupplierService, jwtSecret string) {
+func NewSupplier(app *fiber.App, supplierService domain.SupplierService) {
 	s := supplierApi{supplierService: supplierService}
 
 	app.Get("/api/suppliers", s.Index)
 	app.Get("/api/suppliers/:id", s.Show)
-	app.Post("/api/suppliers",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		s.Create,
-	)
-	app.Put("/api/suppliers/:id",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		s.Update,
-	)
-	app.Delete("/api/suppliers/:id",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		s.Delete,
-	)
+	app.Post("/api/suppliers", managersOnly, s.Create)
+	app.Put("/api/suppliers/:id", managersOnly, s.Update)
+	app.Delete("/api/suppliers/:id", managersOnly, s.Delete)
 }
 
 func (s supplierApi) Index(ctx *fiber.Ctx) error {
@@ -51,7 +39,7 @@ func (s supplierApi) Create(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.CreateSupplierRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 
@@ -69,7 +57,7 @@ func (s supplierApi) Update(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.UpdateSupplierRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 

@@ -1,7 +1,7 @@
 package dto
 
 type LoginRequest struct {
-	Email    string `json:"email" validate:"required"`
+	Email    string `json:"email" validate:"required,email"`
 	Password string `json:"password" validate:"required"`
 }
 
@@ -10,16 +10,7 @@ type LoginResponse struct {
 	User  UserData `json:"user"`
 }
 
-type CreateUserRequest struct {
-	Name     string `json:"name" validate:"required"`
-	Email    string `json:"email" validate:"required,email"`
-	Password string `json:"password" validate:"required"`
-	RoleCode string `json:"roleCode" validate:"required"`
-}
-
-type UserData struct {
-	UserID   string `json:"userId"`
-	Name     string `json:"name"`
-	Email    string `json:"email"`
-	RoleCode string `json:"roleCode"`
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"currentPassword" validate:"required"`
+	NewPassword     string `json:"newPassword" validate:"required,min=8,max=72"`
 }

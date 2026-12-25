@@ -12,42 +12,19 @@ type outboundApi struct {
 	outboundService domain.OutboundService
 }
 
-func NewOutbound(app *fiber.App, outboundService domain.OutboundService, jwtSecret string) {
+func NewOutbound(app *fiber.App, outboundService domain.OutboundService) {
 	oa := outboundApi{outboundService: outboundService}
-
 	app.Get("/api/outbound", oa.Index)
 	app.Get("/api/outbound/:id", oa.Show)
-	app.Post("/api/outbound",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin, domain.RoleWarehouseStaff),
-		oa.Create,
-	)
-	app.Delete("/api/outbound/:id",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		oa.Delete,
-	)
-	app.Post("/api/outbound/:id/cancel",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleOwner, domain.RoleAdmin),
-		oa.Cancel,
-	)
+	app.Post("/api/outbound", operatorsOnly, oa.Create)
+	app.Post("/api/outbound/:id/cancel", managersOnly, oa.Cancel)
 }
 
 func (oa outboundApi) Index(ctx *fiber.Ctx) error {
 	c, cancel := requestContext(ctx)
 	defer cancel()
 
-	filter := listRequest(ctx)
-	if filter.HasPagination() {
-		res, err := oa.outboundService.IndexPaginated(c, filter)
-		if err != nil {
-			return errorResponse(ctx, err)
-		}
-		return ctx.JSON(dto.CreateResponseSuccess(res))
-	}
-
-	res, err := oa.outboundService.Index(c)
+	res, err := oa.outboundService.Index(c, transactionFilter(ctx))
 	if err != nil {
 		return errorResponse(ctx, err)
 	}
@@ -58,8 +35,7 @@ func (oa outboundApi) Show(ctx *fiber.Ctx) error {
 	c, cancel := requestContext(ctx)
 	defer cancel()
 
-	id := ctx.Params("id")
-	res, err := oa.outboundService.Show(c, id)
+	res, err := oa.outboundService.Show(c, ctx.Params("id"))
 	if err != nil {
 		return errorResponse(ctx, err)
 	}
@@ -71,45 +47,29 @@ func (oa outboundApi) Create(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.CreateOutboundRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
-	err := oa.outboundService.Create(c, currentUser(ctx), req)
+
+	res, err := oa.outboundService.Create(c, currentUser(ctx), req)
 	if err != nil {
 		return errorResponse(ctx, err)
 	}
-	return ctx.Status(http.StatusCreated).JSON(dto.CreateResponseSuccess(""))
+	return ctx.Status(http.StatusCreated).JSON(dto.CreateResponseSuccess(res))
 }
 
 func (oa outboundApi) Cancel(ctx *fiber.Ctx) error {
 	c, cancel := requestContext(ctx)
 	defer cancel()
 
-	id := ctx.Params("id")
-	var body struct {
-		Reason string `json:"reason"`
+	var req dto.CancelTransactionRequest
+	if valid, err := validateRequest(ctx, &req); !valid {
+		return err
 	}
-	_ = ctx.BodyParser(&body)
 
-	req := dto.CancelTransactionRequest{
-		ID:     id,
-		Reason: body.Reason,
-	}
-	err := oa.outboundService.Cancel(c, currentUser(ctx), req)
-	if err != nil {
+	req.ID = ctx.Params("id")
+	if err := oa.outboundService.Cancel(c, currentUser(ctx), req); err != nil {
 		return errorResponse(ctx, err)
 	}
-	return ctx.Status(http.StatusOK).JSON(dto.CreateResponseSuccess(""))
-}
-
-func (oa outboundApi) Delete(ctx *fiber.Ctx) error {
-	c, cancel := requestContext(ctx)
-	defer cancel()
-
-	id := ctx.Params("id")
-	err := oa.outboundService.Delete(c, id)
-	if err != nil {
-		return errorResponse(ctx, err)
-	}
-	return ctx.SendStatus(http.StatusNoContent)
+	return ctx.JSON(dto.CreateResponseSuccess(""))
 }

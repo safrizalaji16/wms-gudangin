@@ -1,9 +1,16 @@
-export default function FilterBar({ children }) {
+import { RotateCcw } from "lucide-react";
+import Button from "./Button";
+import Card from "./Card";
+
+export default function FilterBar({ children, onReset, canReset }) {
   return (
-    <div className="card card-pad">
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+    <Card>
+      <div className="filter-grid">
         {children}
+        <div className="flex items-end">
+          <Button variant="outline" icon={RotateCcw} className="w-full" disabled={!canReset} onClick={onReset}>Reset</Button>
+        </div>
       </div>
-    </div>
+    </Card>
   );
 }

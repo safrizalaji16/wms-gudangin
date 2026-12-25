@@ -16,9 +16,9 @@ type Supplier struct {
 type SupplierRepository interface {
 	GetAll(ctx context.Context, filter dto.ListRequest) ([]Supplier, int, error)
 	GetByID(ctx context.Context, id string) (Supplier, error)
-	Create(ctx context.Context, supplier *Supplier) (Supplier, error)
-	Update(ctx context.Context, supplier *Supplier) error
-	Delete(ctx context.Context, id string) error
+	Create(ctx context.Context, tx Transaction, supplier *Supplier) error
+	Update(ctx context.Context, tx Transaction, supplier *Supplier) error
+	Delete(ctx context.Context, tx Transaction, id string) error
 }
 
 type SupplierService interface {

@@ -12,16 +12,11 @@ type stockAdjustmentApi struct {
 	service domain.StockAdjustmentService
 }
 
-func NewStockAdjustment(app *fiber.App, service domain.StockAdjustmentService, jwtSecret string) {
+func NewStockAdjustment(app *fiber.App, service domain.StockAdjustmentService) {
 	handler := stockAdjustmentApi{service: service}
 	app.Get("/api/stock-adjustments", handler.Index)
 	app.Get("/api/stock-adjustments/:id", handler.Show)
-	app.Post(
-		"/api/stock-adjustments",
-		AuthMiddleware(jwtSecret),
-		RequireRoles(domain.RoleAdmin, domain.RoleWarehouseStaff),
-		handler.Create,
-	)
+	app.Post("/api/stock-adjustments", operatorsOnly, handler.Create)
 }
 
 func (a stockAdjustmentApi) Create(ctx *fiber.Ctx) error {
@@ -29,7 +24,7 @@ func (a stockAdjustmentApi) Create(ctx *fiber.Ctx) error {
 	defer cancel()
 
 	var req dto.CreateStockAdjustmentRequest
-	if err := validateRequest(ctx, &req); err != nil {
+	if valid, err := validateRequest(ctx, &req); !valid {
 		return err
 	}
 

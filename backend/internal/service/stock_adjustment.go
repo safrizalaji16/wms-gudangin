@@ -6,8 +6,6 @@ import (
 	"backend/internal/util"
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,120 +36,93 @@ func NewStockAdjustment(
 }
 
 func (s stockAdjustmentService) Create(ctx context.Context, auth domain.AuthUser, req dto.CreateStockAdjustmentRequest) (dto.StockAdjustmentData, error) {
-	if len(req.Items) == 0 {
-		return dto.StockAdjustmentData{}, errors.New("adjustment items is required")
-	}
-	if _, err := s.validateWarehouse(ctx, req.WarehouseID); err != nil {
-		return dto.StockAdjustmentData{}, err
-	}
-
-	tx, err := s.stockRepo.BeginTx(ctx)
+	number, err := requireText(req.AdjustmentNo, "Nomor penyesuaian")
 	if err != nil {
 		return dto.StockAdjustmentData{}, err
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
-
-	now := time.Now()
-	adjustmentID := uuid.NewString()
-	adjustment := domain.StockAdjustment{
-		AdjustmentPK: adjustmentID,
-		AdjustmentNo: req.AdjustmentNo,
-		WarehouseID:  req.WarehouseID,
-		Note:         req.Note,
-		CreatedBy:    nullableString(auth.UserID),
-		CreatedAt:    sql.NullTime{Valid: true, Time: now},
-		UpdatedAt:    sql.NullTime{Valid: true, Time: now},
+	warehouse, err := findWarehouse(ctx, s.warehouseRepo, req.WarehouseID)
+	if err != nil {
+		return dto.StockAdjustmentData{}, err
 	}
-	if err := s.adjustmentRepo.CreateHeader(ctx, tx, adjustment); err != nil {
+	products, changes, err := s.buildChanges(ctx, req.Items)
+	if err != nil {
 		return dto.StockAdjustmentData{}, err
 	}
 
-	items := make([]dto.StockAdjustmentItemData, 0, len(req.Items))
-	for _, reqItem := range req.Items {
-		if reqItem.QtyPcs == 0 {
-			return dto.StockAdjustmentData{}, errors.New("adjustment quantity cannot be zero")
+	now := sql.NullTime{Valid: true, Time: time.Now()}
+	adjustment := domain.StockAdjustment{
+		AdjustmentPK:   uuid.NewString(),
+		AdjustmentNo:   number,
+		WarehouseID:    warehouse.WarehousePK,
+		WarehouseName:  warehouse.WarehouseName,
+		Note:           req.Note,
+		CreatedBy:      nullableString(auth.UserID),
+		CreatedByName:  nullableString(auth.Name),
+		CreatedByEmail: nullableString(auth.Email),
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	items := make([]domain.StockAdjustmentItem, 0, len(changes))
+	err = inTransaction(ctx, s.stockRepo, func(tx domain.Transaction) error {
+		if err := s.adjustmentRepo.CreateHeader(ctx, tx, adjustment); err != nil {
+			return err
 		}
-		product, err := s.productRepo.GetByID(ctx, reqItem.ProductID)
+		balances, err := applyStockChanges(ctx, tx, s.stockRepo, stockDocument{
+			Source:      domain.MutationStockAdjustment,
+			ID:          adjustment.AdjustmentPK,
+			Number:      adjustment.AdjustmentNo,
+			WarehouseID: adjustment.WarehouseID,
+			At:          now.Time,
+		}, changes)
 		if err != nil {
-			return dto.StockAdjustmentData{}, err
+			return err
 		}
-		if product.ProductPK == "" {
-			return dto.StockAdjustmentData{}, fmt.Errorf("%w: product not found", util.ErrNotFound)
+		for index, change := range changes {
+			item := newAdjustmentItem(adjustment, products[change.ProductID], change.DeltaPcs, balances[index])
+			if err := s.adjustmentRepo.CreateItem(ctx, tx, item); err != nil {
+				return err
+			}
+			items = append(items, item)
 		}
+		return s.auditService.Log(ctx, tx, auth, domain.AuditStock, "stock_adjustment", adjustment.AdjustmentPK, "Membuat penyesuaian stok "+adjustment.AdjustmentNo)
+	})
+	if err != nil {
+		return dto.StockAdjustmentData{}, err
+	}
+	return mapStockAdjustment(adjustment, items), nil
+}
 
-		currentBalance, err := s.stockRepo.GetBalanceForUpdate(ctx, tx, reqItem.ProductID, req.WarehouseID)
-		if err != nil {
-			return dto.StockAdjustmentData{}, err
+func (s stockAdjustmentService) buildChanges(ctx context.Context, items []dto.CreateStockAdjustmentItemRequest) (map[string]domain.Product, []stockChange, error) {
+	if len(items) == 0 {
+		return nil, nil, util.Invalid("Penyesuaian harus memiliki minimal satu item")
+	}
+	productIDs := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.QtyPcs == 0 {
+			return nil, nil, util.Invalid("Jumlah penyesuaian tidak boleh nol")
 		}
-		newBalance := currentBalance + reqItem.QtyPcs
-		if newBalance < 0 {
-			return dto.StockAdjustmentData{}, fmt.Errorf("%w: insufficient stock for product %s", util.ErrConflict, reqItem.ProductID)
-		}
-
-		item := domain.StockAdjustmentItem{
-			AdjustmentItemPK: uuid.NewString(),
-			AdjustmentID:     adjustmentID,
-			ProductID:        reqItem.ProductID,
-			QtyPcs:           reqItem.QtyPcs,
-			BalanceAfterPcs:  newBalance,
-			CreatedAt:        sql.NullTime{Valid: true, Time: now},
-		}
-		if err := s.adjustmentRepo.CreateItem(ctx, tx, item); err != nil {
-			return dto.StockAdjustmentData{}, err
-		}
-		if err := s.stockRepo.UpsertBalance(ctx, tx, domain.Stock{
-			ProductID:   reqItem.ProductID,
-			WarehouseID: req.WarehouseID,
-			TotalPcs:    newBalance,
-		}); err != nil {
-			return dto.StockAdjustmentData{}, err
-		}
-		if err := s.stockRepo.CreateMutation(ctx, tx, domain.StockMutation{
-			MutationPK:      uuid.NewString(),
-			MutationSource:  domain.MutationStockAdjustment,
-			ReferenceID:     adjustmentID,
-			ReferenceNo:     req.AdjustmentNo,
-			WarehouseID:     req.WarehouseID,
-			ProductID:       reqItem.ProductID,
-			QtyPcs:          reqItem.QtyPcs,
-			BalanceAfterPcs: newBalance,
-			CreatedAt:       sql.NullTime{Valid: true, Time: now},
-		}); err != nil {
-			return dto.StockAdjustmentData{}, err
-		}
-
-		items = append(items, dto.StockAdjustmentItemData{
-			ProductID:       reqItem.ProductID,
-			QtyPcs:          reqItem.QtyPcs,
-			BalanceAfterPcs: newBalance,
+		productIDs = append(productIDs, item.ProductID)
+	}
+	products, err := findProducts(ctx, s.productRepo, productIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	changes := make([]stockChange, 0, len(items))
+	for _, item := range items {
+		product := products[item.ProductID]
+		changes = append(changes, stockChange{
+			ProductID:    product.ProductPK,
+			ProductLabel: productLabel(product.SKU, product.ProductName),
+			DeltaPcs:     item.QtyPcs,
 		})
 	}
-
-	if err := s.auditService.Log(ctx, tx, auth, domain.AuditStock, "stock_adjustment", adjustmentID, "created stock adjustment"); err != nil {
-		return dto.StockAdjustmentData{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return dto.StockAdjustmentData{}, err
-	}
-	committed = true
-
-	return dto.StockAdjustmentData{
-		AdjustmentID: adjustmentID,
-		AdjustmentNo: req.AdjustmentNo,
-		WarehouseID:  req.WarehouseID,
-		Note:         req.Note,
-		CreatedBy:    auth.UserID,
-		CreatedAt:    adjustment.CreatedAt,
-		Items:        items,
-	}, nil
+	return products, changes, nil
 }
 
 func (s stockAdjustmentService) Index(ctx context.Context, filter dto.HistoryFilter) (dto.PaginatedResponse[dto.StockAdjustmentData], error) {
+	if err := validateDateRange(filter.StartDate, filter.EndDate); err != nil {
+		return dto.PaginatedResponse[dto.StockAdjustmentData]{}, err
+	}
 	adjustments, total, err := s.adjustmentRepo.GetAll(ctx, filter)
 	if err != nil {
 		return dto.PaginatedResponse[dto.StockAdjustmentData]{}, err
@@ -165,15 +136,12 @@ func (s stockAdjustmentService) Index(ctx context.Context, filter dto.HistoryFil
 }
 
 func (s stockAdjustmentService) Show(ctx context.Context, id string) (dto.StockAdjustmentData, error) {
-	if id == "" {
-		return dto.StockAdjustmentData{}, errors.New("adjustment id is required")
-	}
 	adjustment, err := s.adjustmentRepo.GetByID(ctx, id)
 	if err != nil {
 		return dto.StockAdjustmentData{}, err
 	}
 	if adjustment.AdjustmentPK == "" {
-		return dto.StockAdjustmentData{}, util.ErrNotFound
+		return dto.StockAdjustmentData{}, util.NotFound("Penyesuaian stok tidak ditemukan")
 	}
 	items, err := s.adjustmentRepo.GetItemsByAdjustmentID(ctx, id)
 	if err != nil {
@@ -182,15 +150,17 @@ func (s stockAdjustmentService) Show(ctx context.Context, id string) (dto.StockA
 	return mapStockAdjustment(adjustment, items), nil
 }
 
-func (s stockAdjustmentService) validateWarehouse(ctx context.Context, warehouseID string) (domain.Warehouse, error) {
-	warehouse, err := s.warehouseRepo.GetByID(ctx, warehouseID)
-	if err != nil {
-		return domain.Warehouse{}, err
+func newAdjustmentItem(adjustment domain.StockAdjustment, product domain.Product, deltaPcs int, balanceAfterPcs int) domain.StockAdjustmentItem {
+	return domain.StockAdjustmentItem{
+		AdjustmentItemPK: uuid.NewString(),
+		AdjustmentID:     adjustment.AdjustmentPK,
+		ProductID:        product.ProductPK,
+		ProductSKU:       product.SKU,
+		ProductName:      product.ProductName,
+		QtyPcs:           deltaPcs,
+		BalanceAfterPcs:  balanceAfterPcs,
+		CreatedAt:        adjustment.CreatedAt,
 	}
-	if warehouse.WarehousePK == "" {
-		return domain.Warehouse{}, fmt.Errorf("%w: warehouse not found", util.ErrNotFound)
-	}
-	return warehouse, nil
 }
 
 func mapStockAdjustment(adjustment domain.StockAdjustment, items []domain.StockAdjustmentItem) dto.StockAdjustmentData {
@@ -214,7 +184,7 @@ func mapStockAdjustment(adjustment domain.StockAdjustment, items []domain.StockA
 		CreatedBy:      adjustment.CreatedBy.String,
 		CreatedByName:  adjustment.CreatedByName.String,
 		CreatedByEmail: adjustment.CreatedByEmail.String,
-		CreatedAt:      adjustment.CreatedAt,
+		CreatedAt:      dto.Timestamp(adjustment.CreatedAt),
 		Items:          itemData,
 	}
 }

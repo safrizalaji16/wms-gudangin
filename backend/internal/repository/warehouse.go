@@ -14,71 +14,60 @@ type warehouseRepository struct {
 }
 
 func NewWarehouse(con *sql.DB) domain.WarehouseRepository {
-	return &warehouseRepository{
-		db: goqu.New("default", con),
-	}
+	return &warehouseRepository{db: goqu.New(goquDialect, con)}
 }
 
-func (w warehouseRepository) GetAll(ctx context.Context, filter dto.ListRequest) ([]domain.Warehouse, int, error) {
-	dataset := w.db.From("warehouses").Order(goqu.C("whs_name").Asc())
-	countDataset := w.db.From("warehouses")
+var warehouseSortColumns = map[string]string{
+	"warehouseName": "whs_name",
+	"updatedAt":     "updated_at",
+}
 
+func (r warehouseRepository) GetAll(ctx context.Context, filter dto.ListRequest) ([]domain.Warehouse, int, error) {
+	dataset := r.db.From("warehouses")
 	if filter.Search != "" {
-		condition := goqu.C("whs_name").ILike("%" + filter.Search + "%")
-		dataset = dataset.Where(condition)
-		countDataset = countDataset.Where(condition)
+		dataset = dataset.Where(matchesAny(filter.Search, "whs_name"))
 	}
 
-	var total int
-	_, err := countDataset.Select(goqu.COUNT("*")).Executor().ScanValContext(ctx, &total)
+	total, err := countRows(ctx, dataset)
 	if err != nil {
 		return nil, 0, err
 	}
 
-	if filter.HasPagination() {
-		offset := uint((filter.Page - 1) * filter.Limit)
-		dataset = dataset.Limit(uint(filter.Limit)).Offset(offset)
-	}
-
+	dataset = sortRows(dataset, filter, warehouseSortColumns, goqu.I("whs_name").Asc(), "whs_pk")
 	var result []domain.Warehouse
-	err = dataset.ScanStructsContext(ctx, &result)
-	return result, total, err
+	err = paginate(dataset, filter.Page, filter.Limit).ScanStructsContext(ctx, &result)
+	return result, total, translateError(err)
 }
 
-func (w warehouseRepository) GetByID(ctx context.Context, id string) (result domain.Warehouse, err error) {
-	dataset := w.db.From("warehouses").Where(goqu.C("whs_pk").Eq(id))
-	_, err = dataset.ScanStructContext(ctx, &result)
-	return
-}
-
-func (w warehouseRepository) Create(ctx context.Context, warehouse *domain.Warehouse) (domain.Warehouse, error) {
+func (r warehouseRepository) GetByID(ctx context.Context, id string) (domain.Warehouse, error) {
 	var result domain.Warehouse
+	_, err := r.db.From("warehouses").Where(goqu.C("whs_pk").Eq(id)).ScanStructContext(ctx, &result)
+	return result, translateError(err)
+}
 
-	ds := w.db.Insert("warehouses").
-		Rows(warehouse).
-		Returning(
-			goqu.C("whs_pk"),
-			goqu.C("whs_name"),
-			goqu.C("created_at"),
-			goqu.C("updated_at"),
-		)
-
-	_, err := ds.Executor().ScanStructContext(ctx, &result)
+func (r warehouseRepository) Create(ctx context.Context, tx domain.Transaction, warehouse *domain.Warehouse) error {
+	db, err := goquTransaction(tx)
 	if err != nil {
-		return domain.Warehouse{}, err
+		return err
 	}
-
-	return result, nil
+	_, err = db.Insert("warehouses").Rows(warehouse).Executor().ExecContext(ctx)
+	return translateError(err)
 }
 
-func (w warehouseRepository) Update(ctx context.Context, warehouse *domain.Warehouse) error {
-	exceutor := w.db.Update("warehouses").Set(warehouse).Where(goqu.C("whs_pk").Eq(warehouse.WarehousePK)).Executor()
-	_, err := exceutor.ExecContext(ctx)
-	return err
+func (r warehouseRepository) Update(ctx context.Context, tx domain.Transaction, warehouse *domain.Warehouse) error {
+	db, err := goquTransaction(tx)
+	if err != nil {
+		return err
+	}
+	_, err = db.Update("warehouses").Set(warehouse).Where(goqu.C("whs_pk").Eq(warehouse.WarehousePK)).Executor().ExecContext(ctx)
+	return translateError(err)
 }
 
-func (w warehouseRepository) Delete(ctx context.Context, id string) error {
-	executor := w.db.Delete("warehouses").Where(goqu.C("whs_pk").Eq(id)).Executor()
-	_, err := executor.ExecContext(ctx)
-	return err
+func (r warehouseRepository) Delete(ctx context.Context, tx domain.Transaction, id string) error {
+	db, err := goquTransaction(tx)
+	if err != nil {
+		return err
+	}
+	_, err = db.Delete("warehouses").Where(goqu.C("whs_pk").Eq(id)).Executor().ExecContext(ctx)
+	return translateError(err)
 }

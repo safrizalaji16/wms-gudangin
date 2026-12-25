@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -8,13 +9,14 @@ import (
 	"github.com/joho/godotenv"
 )
 
-func Get() *Config {
-	err := godotenv.Load()
-	if err != nil && !os.IsNotExist(err) {
-		panic(err)
+// Load reads .env, if there is one, and the environment. Variables that are
+// already set win over .env.
+func Load() (Config, error) {
+	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
+		return Config{}, fmt.Errorf("read .env: %w", err)
 	}
 
-	return &Config{
+	return Config{
 		App: App{
 			Env:         getEnv("APP_ENV", "development"),
 			FrontendURL: getEnv("FRONTEND_URL", "http://localhost:5173"),
@@ -58,7 +60,7 @@ func Get() *Config {
 			DefaultLimit: getEnvInt("PAGINATION_DEFAULT_LIMIT", 10),
 			MaxLimit:     getEnvInt("PAGINATION_MAX_LIMIT", 100),
 		},
-	}
+	}, nil
 }
 
 func getEnv(key string, fallback string) string {
